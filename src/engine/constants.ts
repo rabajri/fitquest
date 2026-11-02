@@ -37,6 +37,35 @@ export const ACTIVITY_BY_DAYS = {
 /** Session lengths offered on the Gym Setup screen (minutes). */
 export const SESSION_MINUTES_OPTIONS = [30, 45, 60, 90] as const;
 
+/**
+ * Body zones for the "where do you want to focus?" picker at onboarding.
+ * A zone groups the spec's muscle groups so the picker stays short.
+ * `size` decides recovery time (large 48-72 h, medium 48 h, small 24-48 h, core 24 h).
+ */
+export const BODY_ZONES = [
+  { id: 'shoulders', label: 'Shoulders', size: 'medium', muscles: ['shoulders'] },
+  { id: 'chest', label: 'Chest', size: 'large', muscles: ['chest'] },
+  { id: 'arms', label: 'Arms', size: 'small', muscles: ['biceps', 'triceps'] },
+  { id: 'core', label: 'Core', size: 'core', muscles: ['abs'] },
+  { id: 'quads', label: 'Quads', size: 'large', muscles: ['quads'] },
+  { id: 'back', label: 'Back', size: 'large', muscles: ['back'] },
+  { id: 'glutes', label: 'Glutes', size: 'large', muscles: ['glutes'] },
+  { id: 'hamstrings', label: 'Hamstrings', size: 'medium', muscles: ['hamstring'] },
+  { id: 'calves', label: 'Calves', size: 'small', muscles: ['calf'] },
+] as const;
+
+/** Focus choices at onboarding. Picking none, or "Full body", means no muscle focus. Any number of zones can be picked. */
+export const FOCUS = {
+  /** The value stored when the user wants no specific focus. Same value workout.ts expects. */
+  fullBodyId: 'full_body',
+} as const;
+
+/** Every trained muscle gets this many sessions a week (spec 2.5). Spare days become full-body days. */
+export const MUSCLE_FREQUENCY = {
+  minPerWeek: 2,
+  maxPerWeek: 3,
+} as const;
+
 /** Quick-log buttons on the dashboard. */
 export const LOGGING = {
   waterStepLiters: 0.25,

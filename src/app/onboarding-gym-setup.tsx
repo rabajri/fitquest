@@ -1,3 +1,4 @@
+import { BodyPicker } from '@/components/form/body-picker';
 import {
   Field,
   FormMessage,
@@ -11,7 +12,7 @@ import {
   PrimaryButton,
   SectionLabel,
 } from '@/components/form/form-ui';
-import { SESSION_MINUTES_OPTIONS } from '@/engine';
+import { musclesForZones, SESSION_MINUTES_OPTIONS } from '@/engine';
 import { parseDecimal } from '@/lib/numbers';
 import { getRecoveryWarnings } from '@/lib/recovery';
 import { supabase } from '@/lib/supabase';
@@ -35,6 +36,7 @@ export default function OnboardingGymSetupScreen() {
   const [machineTypes, setMachineTypes] = useState<string[]>([]);
   const [selectedDays, setSelectedDays] = useState<string[]>([]);
   const [sessionMinutes, setSessionMinutes] = useState<number | null>(null);
+  const [focusZones, setFocusZones] = useState<string[]>([]);
   const [message, setMessage] = useState('');
   const [isImperial, setIsImperial] = useState(false);
 
@@ -100,6 +102,12 @@ export default function OnboardingGymSetupScreen() {
     });
   }
 
+  function toggleZone(zoneId: string) {
+    setFocusZones((prev) =>
+      prev.includes(zoneId) ? prev.filter((z) => z !== zoneId) : [...prev, zoneId]
+    );
+  }
+
   const hasDumbbells = equipment.includes('Dumbbells');
   const hasMachines = equipment.includes('Machines');
   const warnings = getRecoveryWarnings(selectedDays);
@@ -138,6 +146,7 @@ export default function OnboardingGymSetupScreen() {
         machine_types: hasMachines ? machineTypes : null,
         selected_days: selectedDays,
         session_duration_minutes: sessionMinutes,
+        target_muscles: musclesForZones(focusZones),
       })
       .eq('user_id', user.id);
 
@@ -266,6 +275,9 @@ export default function OnboardingGymSetupScreen() {
           />
         ))}
       </OptionRow>
+
+      <SectionLabel>Where do you want to focus?</SectionLabel>
+      <BodyPicker selected={focusZones} onToggle={toggleZone} onClear={() => setFocusZones([])} />
 
       <FormMessage text={message} />
 
