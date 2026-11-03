@@ -7,6 +7,8 @@ export type LoggedToday = {
   waterLiters: number;
   waterTargetLiters: number | null;
   steps: number;
+  /** True once at least one exercise of today's workout is ticked. */
+  workoutDone?: boolean;
   sleepHours?: number | null;
   mood?: number | null;
 };
@@ -16,6 +18,7 @@ export type LoggedToday = {
  * - one per food entry, up to LOGGING.maxMealsCounted
  * - water, once the user has drunk LOGGING.waterCountsAtShare of the target
  * - steps, once any are logged
+ * - the workout, once any exercise is ticked
  * - sleep and mood, once logged
  * This number feeds both the logging bonus and the streak.
  */
@@ -27,7 +30,13 @@ export function loggedItemCount(log: LoggedToday): number {
     ? log.waterLiters >= (log.waterTargetLiters as number) * LOGGING.waterCountsAtShare
     : log.waterLiters > 0;
 
-  const others = [waterDone, log.steps > 0, (log.sleepHours ?? 0) > 0, (log.mood ?? 0) > 0];
+  const others = [
+    waterDone,
+    log.steps > 0,
+    !!log.workoutDone,
+    (log.sleepHours ?? 0) > 0,
+    (log.mood ?? 0) > 0,
+  ];
   return meals + others.filter(Boolean).length;
 }
 

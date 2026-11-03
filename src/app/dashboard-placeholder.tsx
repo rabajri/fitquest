@@ -20,6 +20,7 @@ import {
   loggedItemCount,
   loggingPoints,
   movementPoints,
+  WORKOUT,
   rankLabel,
   sleepHoursBetween,
   sleepPoints,
@@ -30,6 +31,7 @@ import {
 import { dateToTime, formatClock, timeToDate, todayLocalDate } from '@/lib/dates';
 import { describeServing, fetchEntries, type FoodEntry, MEALS, scaleNutrition } from '@/lib/food-log';
 import { supabase } from '@/lib/supabase';
+import { doneCount, todayWorkout, WORKOUT_SETUP_COLUMNS, type WorkoutSetup } from '@/lib/workout-log';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router, useFocusEffect } from 'expo-router';
@@ -37,7 +39,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-type PlanSummary = {
+type PlanSummary = WorkoutSetup & {
   id: string;
   current_weight_kg: number;
   target_weight_kg: number | null;
@@ -71,10 +73,12 @@ type TodayLog = {
   sleep_bedtime: string | null;
   sleep_wake_time: string | null;
   sleep_hours: number | null;
+  /** Ids of today's exercises that are ticked. */
+  workout_done: string[] | null;
 };
 
 const LOG_COLUMNS =
-  'id, calorie_target, calorie_logged, protein_target, protein_logged, fat_target, fat_logged, carb_target, carb_logged, water_target_liters, water_logged_liters, steps_target, steps_logged, meals_logged, points_earned, sleep_bedtime, sleep_wake_time, sleep_hours';
+  'id, calorie_target, calorie_logged, protein_target, protein_logged, fat_target, fat_logged, carb_target, carb_logged, water_target_liters, water_logged_liters, steps_target, steps_logged, meals_logged, points_earned, sleep_bedtime, sleep_wake_time, sleep_hours, workout_done';
 
 type SleepField = 'bedtime' | 'wake';
 
@@ -122,7 +126,7 @@ export default function DashboardPlaceholder() {
         const { data: planData, error: planError } = await supabase
           .from('user_plans')
           .select(
-            'id, current_weight_kg, target_weight_kg, deadline_weeks, end_date, current_calorie_target, protein_grams, fat_grams, carb_grams, water_liters, step_goal'
+            `id, current_weight_kg, target_weight_kg, deadline_weeks, end_date, current_calorie_target, protein_grams, fat_grams, carb_grams, water_liters, step_goal, ${WORKOUT_SETUP_COLUMNS}`
           )
           .eq('user_id', user.id)
           .order('created_at', { ascending: false })
@@ -194,7 +198,7 @@ export default function DashboardPlaceholder() {
         // Earlier days, for the streak and XP. A day with no row counts as nothing logged.
         const { data: pastRows } = await supabase
           .from('daily_logs')
-          .select('log_date, meals_logged, water_logged_liters, water_target_liters, steps_logged, sleep_hours, points_earned')
+          .select('log_date, meals_logged, water_logged_liters, water_target_liters, steps_logged, sleep_hours, workout_done, points_earned')
           .eq('user_id', user.id)
           .lt('log_date', today)
           .order('log_date', { ascending: true });
@@ -209,6 +213,7 @@ export default function DashboardPlaceholder() {
               waterLiters: row.water_logged_liters,
               waterTargetLiters: row.water_target_liters,
               steps: row.steps_logged,
+              workoutDone: (row.workout_done ?? []).length > 0,
               sleepHours: row.sleep_hours,
             }),
           }))
@@ -315,11 +320,21 @@ export default function DashboardPlaceholder() {
   const todayFoodPoints = food?.total ?? 0;
   const todayStepPoints =
     log && log.steps_target ? movementPoints(log.steps_logged, log.steps_target) : 0;
+  // Workout users have no step goal: their movement points come from today's workout instead
+  const workout = plan && log && log.steps_target === null ? todayWorkout(plan) : null;
+  const exercisesDone = doneCount(workout, log?.workout_done ?? []);
+  const todayWorkoutPoints =
+    workout?.kind === 'workout'
+      ? movementPoints(exercisesDone, workout.exercises.length)
+      : workout?.kind === 'rest' && WORKOUT.restDayEarnsFullPoints
+        ? POINTS.movementMax
+        : 0;
+  const todayMovementPoints = workout ? todayWorkoutPoints : todayStepPoints;
   const sleepRange = `${SLEEP.fullFromHours}–${SLEEP.fullToHours} h`;
   const todaySleepPoints =
     log && log.sleep_hours != null ? sleepPoints(log.sleep_hours) : 0;
   // Daily tasks are not tracked yet, so they count as 0 for now
-  const todayTotalPoints = todayFoodPoints + todayStepPoints + todaySleepPoints;
+  const todayTotalPoints = todayFoodPoints + todayMovementPoints + todaySleepPoints;
 
   // Logging bonus and streak (rules live in the engine). Mood is not tracked yet.
   const loggedToday = log
@@ -328,6 +343,7 @@ export default function DashboardPlaceholder() {
         waterLiters: log.water_logged_liters,
         waterTargetLiters: log.water_target_liters,
         steps: log.steps_logged,
+        workoutDone: exercisesDone > 0,
         sleepHours: log.sleep_hours,
       }
     : null;
@@ -498,6 +514,31 @@ export default function DashboardPlaceholder() {
                     placeholderTextColor={GAME.colors.textMuted}
                   />
                 </QuestCard>
+              )}
+
+              {workout && (
+                <QuestCard
+                  icon={<StepsIcon />}
+                  accent={GAME.quest.steps}
+                  title="Workout"
+                  subtitle={
+                    workout.kind === 'workout'
+                      ? `${workout.label} · ${exercisesDone} / ${workout.exercises.length} exercises`
+                      : 'Rest day · recovery counts'
+                  }
+                  chipText={`${round1(todayWorkoutPoints)} / ${POINTS.movementMax}`}
+                  chipStyle={todayWorkoutPoints >= POINTS.movementMax ? 'complete' : 'earning'}
+                  progress={todayWorkoutPoints / POINTS.movementMax}
+                  actionLabel={
+                    workout.kind === 'rest'
+                      ? 'See plan'
+                      : exercisesDone === 0
+                        ? 'Start workout'
+                        : 'Continue workout'
+                  }
+                  onAction={() => router.push('/workout')}
+                  actionStyle={workout.kind === 'workout' && exercisesDone === 0 ? 'primary' : 'secondary'}
+                />
               )}
 
               <QuestCard

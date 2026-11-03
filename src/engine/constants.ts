@@ -240,3 +240,16 @@ export const FOOD_POINTS = {
   fat: 2,
   carbs: 2,
 } as const;
+/** Today's workout. Change the numbers here. */
+export const WORKOUT = {
+  /** How many exercises fit in a session of this many minutes (warm-up and rest included). */
+  exercisesForMinutes: { 30: 4, 45: 5, 60: 6, 90: 8 } as Record<number, number>,
+  /** Used for a session length not in the table above: one exercise per this many minutes. */
+  minutesPerExercise: 10,
+  minExercises: 3,
+  maxExercises: 8,
+  /** Most of a session can go to focus muscles, but never more than this share. */
+  maxFocusShare: 0.5,
+  /** Rest days are part of the plan, so they earn the full movement points. */
+  restDayEarnsFullPoints: true,
+} as const;

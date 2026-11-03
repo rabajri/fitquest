@@ -15,5 +15,7 @@ export * from './trial';
 export * from './types';
 export * from './validation';
 export * from './water';
+export * from './exercises';
 export * from './workout';
+export * from './workout-plan';
 
