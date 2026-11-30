@@ -3,7 +3,7 @@
  * Formulas in the other engine files import these values.
  */
 
-import type { ActivityLevel, ExperienceLevel, RankId } from './types';
+import type { ActivityLevel, DailyActivity, ExperienceLevel, RankId } from './types';
 
 /** Rank scoring uses each marker's own attainment. The cumulative path is visual only. */
 export const RANK_USES_CUMULATIVE_PROGRESS = false;
@@ -33,6 +33,18 @@ export const ACTIVITY_BY_DAYS = {
   lightMaxDays: 3,
   moderateMaxDays: 5,
 } as const;
+
+/**
+ * A typical day outside the gym, as the starting activity level.
+ * Gym days then move it up (see activityLevel in plan.ts), never past 'heavy'.
+ * Users who haven't answered count as 'sitting', which gives the same result as before this question existed.
+ */
+export const DAILY_ACTIVITY_BASE: Record<DailyActivity, ActivityLevel> = {
+  sitting: 'sedentary',
+  some_standing: 'light',
+  mostly_standing: 'moderate',
+  physical: 'heavy',
+};
 
 /** Session lengths offered on the Gym Setup screen (minutes). */
 export const SESSION_MINUTES_OPTIONS = [30, 45, 60, 90] as const;

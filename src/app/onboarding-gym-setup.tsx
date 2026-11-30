@@ -12,12 +12,12 @@ import {
   PrimaryButton,
   SectionLabel,
 } from '@/components/form/form-ui';
-import { musclesForZones, SESSION_MINUTES_OPTIONS } from '@/engine';
+import { BODY_ZONES, musclesForZones, SESSION_MINUTES_OPTIONS } from '@/engine';
 import { parseDecimal } from '@/lib/numbers';
 import { getRecoveryWarnings } from '@/lib/recovery';
 import { supabase } from '@/lib/supabase';
 import { kgToLb, lbToKg } from '@/lib/units';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
@@ -30,6 +30,8 @@ const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MAX_DAYS = 6;
 
 export default function OnboardingGymSetupScreen() {
+  // edit=1 when opened from the profile: saved answers are filled in
+  const isEditing = useLocalSearchParams<{ edit?: string }>().edit === '1';
   const [equipment, setEquipment] = useState<string[]>([]);
   const [dumbbellWeights, setDumbbellWeights] = useState<number[]>([]);
   const [newDumbbellWeight, setNewDumbbellWeight] = useState('');
@@ -54,9 +56,29 @@ export default function OnboardingGymSetupScreen() {
         .eq('user_id', user.id)
         .maybeSingle();
       setIsImperial(profile?.unit_system === 'imperial');
+
+      if (!isEditing) return;
+      const { data: saved } = await supabase
+        .from('user_plans')
+        .select('equipment, dumbbell_weights_kg, machine_types, selected_days, session_duration_minutes, target_muscles')
+        .eq('user_id', user.id)
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (!saved) return;
+      setEquipment(saved.equipment ?? []);
+      setDumbbellWeights(saved.dumbbell_weights_kg ?? []);
+      setMachineTypes(saved.machine_types ?? []);
+      setSelectedDays(saved.selected_days ?? []);
+      setSessionMinutes(saved.session_duration_minutes ?? null);
+      // A zone was picked if all of its muscles are saved
+      const muscles: string[] = saved.target_muscles ?? [];
+      setFocusZones(
+        BODY_ZONES.filter((zone) => zone.muscles.every((m) => muscles.includes(m))).map((zone) => zone.id)
+      );
     }
     loadUnits();
-  }, []);
+  }, [isEditing]);
 
   function toggleEquipment(item: string) {
     setEquipment((prev) =>
@@ -157,7 +179,9 @@ export default function OnboardingGymSetupScreen() {
 
     setMessage('');
     // push (not replace) so Reality Check can come back here
-    router.push('/onboarding-reality-check');
+    router.push(
+      isEditing ? { pathname: '/onboarding-reality-check', params: { edit: '1' } } : '/onboarding-reality-check'
+    );
   }
 
   async function handleSwitchToSteps() {
@@ -176,7 +200,9 @@ export default function OnboardingGymSetupScreen() {
     }
 
     setMessage('');
-    router.push('/onboarding-reality-check');
+    router.push(
+      isEditing ? { pathname: '/onboarding-reality-check', params: { edit: '1' } } : '/onboarding-reality-check'
+    );
   }
 
   return (

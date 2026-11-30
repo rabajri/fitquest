@@ -9,24 +9,52 @@ import {
   PrimaryButton,
   SectionLabel,
 } from '@/components/form/form-ui';
+import type { DailyActivity } from '@/engine';
 import { AGE_LIMITS, HEIGHT_LIMITS_CM } from '@/engine/constants';
+import { DAILY_ACTIVITY_OPTIONS } from '@/lib/daily-activity';
 import { parseDecimal } from '@/lib/numbers';
 import { supabase } from '@/lib/supabase';
-import { inchesToCm } from '@/lib/units';
-import { router } from 'expo-router';
-import { useState } from 'react';
+import { cmToInches, inchesToCm } from '@/lib/units';
+import { router, useLocalSearchParams } from 'expo-router';
+import { useEffect, useState } from 'react';
 
 type UnitSystem = 'metric' | 'imperial';
 
 export default function OnboardingMetricsScreen() {
+  // edit=1 when opened from the profile: saved answers are filled in
+  const isEditing = useLocalSearchParams<{ edit?: string }>().edit === '1';
   const [unitSystem, setUnitSystem] = useState<UnitSystem>('metric');
   const [age, setAge] = useState('');
   const [gender, setGender] = useState<'male' | 'female' | ''>('');
   const [height, setHeight] = useState('');
+  const [dailyActivity, setDailyActivity] = useState<DailyActivity | null>(null);
   const [message, setMessage] = useState('');
 
+  useEffect(() => {
+    if (!isEditing) return;
+    async function loadSaved() {
+      const { data: { user } } = await supabase.auth.getUser();
+      if (!user) return;
+      const { data } = await supabase
+        .from('user_profiles')
+        .select('age, gender, height_cm, unit_system, daily_activity')
+        .eq('user_id', user.id)
+        .maybeSingle();
+      if (!data) return;
+      const imperial = data.unit_system === 'imperial';
+      setUnitSystem(imperial ? 'imperial' : 'metric');
+      setAge(String(data.age ?? ''));
+      setGender(data.gender ?? '');
+      setDailyActivity(data.daily_activity ?? null);
+      if (data.height_cm) {
+        setHeight(String(Math.round((imperial ? cmToInches(data.height_cm) : data.height_cm) * 10) / 10));
+      }
+    }
+    loadSaved();
+  }, [isEditing]);
+
   async function handleContinue() {
-    if (!age || !gender || !height) {
+    if (!age || !gender || !height || !dailyActivity) {
       setMessage('Please fill in all fields.');
       return;
     }
@@ -65,6 +93,7 @@ export default function OnboardingMetricsScreen() {
           gender,
           height_cm: heightCm,
           unit_system: unitSystem,
+          daily_activity: dailyActivity,
         },
         { onConflict: 'user_id' }
       );
@@ -76,7 +105,7 @@ export default function OnboardingMetricsScreen() {
 
     setMessage('');
     // push (not replace) so the next step can come back here
-    router.push('/onboarding-goal');
+    router.push(isEditing ? { pathname: '/onboarding-goal', params: { edit: '1' } } : '/onboarding-goal');
   }
 
   return (
@@ -133,6 +162,20 @@ export default function OnboardingMetricsScreen() {
         keyboardType="decimal-pad"
         suffix={unitSystem === 'metric' ? 'cm' : 'in'}
       />
+
+      <SectionLabel>What is a typical day like for you?</SectionLabel>
+      <OptionRow>
+        {DAILY_ACTIVITY_OPTIONS.map((option) => (
+          <Option
+            key={option.id}
+            label={option.label}
+            sublabel={option.examples}
+            selected={dailyActivity === option.id}
+            onPress={() => setDailyActivity(option.id)}
+            style={{ width: '100%' }}
+          />
+        ))}
+      </OptionRow>
 
       <FormMessage text={message} />
 

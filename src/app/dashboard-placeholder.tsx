@@ -303,11 +303,6 @@ export default function DashboardPlaceholder() {
     setLog({ ...log, ...next });
   }
 
-  async function handleLogout() {
-    await supabase.auth.signOut();
-    router.replace('/login');
-  }
-
   // Live preview of today's points (all the maths is in the engine)
   const food = log
     ? foodPoints({
@@ -399,7 +394,17 @@ export default function DashboardPlaceholder() {
       />
       <SafeAreaView style={styles.safeArea}>
         <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-          <Text style={styles.eyebrow}>TODAY</Text>
+          <View style={styles.topRow}>
+            <Text style={styles.eyebrow}>TODAY</Text>
+            <Pressable
+              onPress={() => router.push('/profile')}
+              hitSlop={10}
+              style={({ pressed }) => [styles.profileButton, pressed && styles.pressed]}
+              accessibilityRole="button"
+              accessibilityLabel="Profile">
+              <Text style={styles.profileLabel}>Profile</Text>
+            </Pressable>
+          </View>
 
           {!!message && <Text style={styles.message}>{message}</Text>}
 
@@ -614,10 +619,6 @@ export default function DashboardPlaceholder() {
               <JourneyPath weightsKg={journeyWeights} weeks={plan.deadline_weeks} />
             </>
           )}
-
-          <Pressable onPress={handleLogout} style={styles.logout}>
-            <Text style={styles.logoutText}>Log Out</Text>
-          </Pressable>
         </ScrollView>
       </SafeAreaView>
     </View>
@@ -695,12 +696,15 @@ const styles = StyleSheet.create({
     backgroundColor: GAME.colors.background,
   },
   timeValue: { color: GAME.colors.text, fontSize: 18, fontWeight: '700' },
-  logout: {
-    backgroundColor: '#ef4444',
-    padding: 14,
-    borderRadius: GAME.radius.button,
-    alignItems: 'center',
-    marginTop: 8,
+  topRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  profileButton: {
+    paddingVertical: 8,
+    paddingHorizontal: 14,
+    borderRadius: GAME.radius.pill,
+    backgroundColor: GAME.colors.surface,
+    borderWidth: 1,
+    borderColor: GAME.colors.border,
   },
-  logoutText: { color: 'white', fontWeight: '700' },
+  profileLabel: { color: GAME.colors.text, fontSize: 14, fontWeight: '700' },
+  pressed: { opacity: 0.75 },
 });

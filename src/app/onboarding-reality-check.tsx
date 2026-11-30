@@ -9,15 +9,12 @@ import {
   SectionLabel,
 } from '@/components/form/form-ui';
 import { WELCOME } from '@/constants/welcome-theme';
-import {
-  calculateWeightLossPlan,
-  earliestSafeDays,
-  validateWeightLossDeadline
-} from '@/engine';
-import { addDays, daysUntil, toLocalDate } from '@/lib/dates';
+import { earliestSafeDays } from '@/engine';
+import { addDays } from '@/lib/dates';
+import { parseLocalDate, rebuildPlan } from '@/lib/plan-builder';
 import { supabase } from '@/lib/supabase';
 import DateTimePicker from '@react-native-community/datetimepicker';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text } from 'react-native';
 
@@ -26,6 +23,8 @@ function formatDate(date: Date): string {
 }
 
 export default function OnboardingRealityCheckScreen() {
+  // edit=1 when opened from the profile: the saved date is filled in and Save goes back there
+  const isEditing = useLocalSearchParams<{ edit?: string }>().edit === '1';
   const [goalDate, setGoalDate] = useState<Date | null>(null);
   const [showPicker, setShowPicker] = useState(false);
   const [message, setMessage] = useState('');
@@ -39,12 +38,13 @@ export default function OnboardingRealityCheckScreen() {
 
       const { data: plan } = await supabase
         .from('user_plans')
-        .select('current_weight_kg, target_weight_kg')
+        .select('current_weight_kg, target_weight_kg, end_date')
         .eq('user_id', user.id)
         .order('created_at', { ascending: false })
         .limit(1)
         .maybeSingle();
 
+      if (isEditing && plan?.end_date) setGoalDate(parseLocalDate(plan.end_date));
       if (!plan?.current_weight_kg || !plan?.target_weight_kg) return;
 
       const days = earliestSafeDays({
@@ -54,7 +54,7 @@ export default function OnboardingRealityCheckScreen() {
       setEarliestDate(addDays(new Date(), days));
     }
     loadEarliest();
-  }, []);
+  }, [isEditing]);
 
   function handlePick(_event: unknown, selected: Date) {
     setShowPicker(false);
@@ -68,105 +68,31 @@ export default function OnboardingRealityCheckScreen() {
       return;
     }
 
-    const timelineDays = daysUntil(goalDate);
-    if (timelineDays < 1) {
-      setMessage('Pick a date in the future.');
+    setMessage('Checking...');
+    // Checks the date is safe, works out the plan and saves it (same code as editing the profile)
+    const result = await rebuildPlan(goalDate);
+    if (!result.ok) {
+      if (result.earliestDate) {
+        setEarliestDate(result.earliestDate);
+        setMessage(`${result.message} The earliest safe date for this goal is ${formatDate(result.earliestDate)}.`);
+      } else {
+        setMessage(result.message);
+      }
       return;
     }
 
-    setMessage('Checking...');
+    // Editing from the profile: go back there
+    if (isEditing) {
+      setMessage('');
+      router.dismissTo('/profile');
+      return;
+    }
 
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) {
       setMessage('Not logged in.');
       return;
     }
-
-    const { data: plan, error: planError } = await supabase
-      .from('user_plans')
-      .select('id, goal_type, current_weight_kg, target_weight_kg, wants_workout, selected_days, session_duration_minutes')
-      .eq('user_id', user.id)
-      .order('created_at', { ascending: false })
-      .limit(1)
-      .maybeSingle();
-
-    if (planError || !plan) {
-      setMessage(`Could not load your plan: ${planError?.message ?? 'no plan found'}`);
-      return;
-    }
-
-    const { data: profile, error: profileLoadError } = await supabase
-      .from('user_profiles')
-      .select('age, gender, height_cm')
-      .eq('user_id', user.id)
-      .maybeSingle();
-
-    if (profileLoadError || !profile) {
-      setMessage(`Could not load your profile: ${profileLoadError?.message ?? 'no profile found'}`);
-      return;
-    }
-
-    if (!plan.target_weight_kg) {
-      setMessage('No target weight found. Go back to Your Goal and enter one.');
-      return;
-    }
-
-    const result = validateWeightLossDeadline({
-      currentWeightKg: plan.current_weight_kg,
-      targetWeightKg: plan.target_weight_kg,
-      timelineDays,
-      wantsWorkout: plan.wants_workout,
-    });
-
-    if (!result.ok) {
-      const safeDate = addDays(
-        new Date(),
-        earliestSafeDays({
-          currentWeightKg: plan.current_weight_kg,
-          targetWeightKg: plan.target_weight_kg,
-        }),
-      );
-      setEarliestDate(safeDate);
-      setMessage(`${result.message} The earliest safe date for this goal is ${formatDate(safeDate)}.`);
-      return;
-    }
-
-    const deadlineWeeks = timelineDays / 7;
-
-    // All the maths lives in the engine; this screen only passes answers in
-    const dailyPlan = calculateWeightLossPlan({
-      sex: profile.gender,
-      ageYears: profile.age,
-      heightCm: profile.height_cm,
-      weightKg: plan.current_weight_kg,
-      targetWeightKg: plan.target_weight_kg,
-      deadlineWeeks,
-      daysPerWeek: plan.wants_workout ? (plan.selected_days?.length ?? 0) : 0,
-      sessionMinutes: plan.session_duration_minutes ?? 0,
-    });
-
-    const { error: planUpdateError } = await supabase
-      .from('user_plans')
-      .update({
-        deadline_weeks: Math.ceil(deadlineWeeks),
-        end_date: toLocalDate(goalDate),
-        activity_level: dailyPlan.activity,
-        initial_bmr: Math.round(dailyPlan.bmr),
-        initial_tdee: Math.round(dailyPlan.tdee),
-        current_calorie_target: Math.round(dailyPlan.dailyCalorieTarget),
-        protein_grams: Math.round(dailyPlan.proteinGrams),
-        fat_grams: Math.round(dailyPlan.fatGrams),
-        carb_grams: Math.round(dailyPlan.carbGrams),
-        water_liters: Math.round(dailyPlan.waterLiters * 10) / 10,
-        step_goal: dailyPlan.stepGoal === null ? null : Math.round(dailyPlan.stepGoal),
-      })
-      .eq('id', plan.id);
-
-    if (planUpdateError) {
-      setMessage(`Error: ${planUpdateError.message}`);
-      return;
-    }
-
     const { error: profileError } = await supabase
       .from('user_profiles')
       .update({ onboarding_completed: true })
@@ -234,7 +160,7 @@ export default function OnboardingRealityCheckScreen() {
       <FormMessage text={message} />
 
       <PrimaryButton
-        label="Build my plan"
+        label={isEditing ? 'Update my plan' : 'Build my plan'}
         onPress={handleFinish}
         loading={isBusyMessage(message)}
       />

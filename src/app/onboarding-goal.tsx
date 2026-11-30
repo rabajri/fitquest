@@ -15,12 +15,15 @@ import { getHealthyWeightRangeKg } from '@/lib/bmi';
 import { parseDecimal } from '@/lib/numbers';
 import { supabase } from '@/lib/supabase';
 import { kgToLb, lbToKg } from '@/lib/units';
-import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useState } from 'react';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { useCallback, useRef, useState } from 'react';
 
 type Goal = 'lose_weight' | 'gain_muscle' | '';
 
 export default function OnboardingGoalScreen() {
+  // edit=1 when opened from the profile: saved answers are filled in
+  const isEditing = useLocalSearchParams<{ edit?: string }>().edit === '1';
+  const filledIn = useRef(false);
   // Weight loss is the only available goal for now
   const [goal, setGoal] = useState<Goal>('lose_weight');
   const [currentWeight, setCurrentWeight] = useState('');
@@ -61,11 +64,30 @@ export default function OnboardingGoalScreen() {
 
         setMessage('');
         setHealthyRange(getHealthyWeightRangeKg(profile.height_cm));
-        setIsImperial(profile.unit_system === 'imperial');
+        const imperial = profile.unit_system === 'imperial';
+        setIsImperial(imperial);
+
+        // Fill in the saved answers once (not again when coming back from the next step)
+        if (isEditing && !filledIn.current) {
+          filledIn.current = true;
+          const { data: saved } = await supabase
+            .from('user_plans')
+            .select('current_weight_kg, target_weight_kg, wants_workout')
+            .eq('user_id', user.id)
+            .order('created_at', { ascending: false })
+            .limit(1)
+            .maybeSingle();
+          if (saved) {
+            const show = (kg: number) => String(Math.round((imperial ? kgToLb(kg) : kg) * 10) / 10);
+            if (saved.current_weight_kg) setCurrentWeight(show(saved.current_weight_kg));
+            if (saved.target_weight_kg) setTargetWeight(show(saved.target_weight_kg));
+            setWantsWorkout(saved.wants_workout);
+          }
+        }
       }
 
       loadProfile();
-    }, [])
+    }, [isEditing])
   );
 
   async function handleContinue() {
@@ -151,7 +173,8 @@ export default function OnboardingGoalScreen() {
     // Everyone ends at Reality Check, where the plan is calculated.
     // push (not replace) so the next step can come back here
     setMessage('');
-    router.push(finalWantsWorkout ? '/onboarding-gym-setup' : '/onboarding-reality-check');
+    const next = finalWantsWorkout ? '/onboarding-gym-setup' : '/onboarding-reality-check';
+    router.push(isEditing ? { pathname: next, params: { edit: '1' } } : next);
   }
 
   return (
