@@ -396,14 +396,24 @@ export default function DashboardPlaceholder() {
         <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
           <View style={styles.topRow}>
             <Text style={styles.eyebrow}>TODAY</Text>
-            <Pressable
-              onPress={() => router.push('/profile')}
-              hitSlop={10}
-              style={({ pressed }) => [styles.profileButton, pressed && styles.pressed]}
-              accessibilityRole="button"
-              accessibilityLabel="Profile">
-              <Text style={styles.profileLabel}>Profile</Text>
-            </Pressable>
+            <View style={styles.topButtons}>
+              <Pressable
+                onPress={() => router.push('/history')}
+                hitSlop={10}
+                style={({ pressed }) => [styles.profileButton, pressed && styles.pressed]}
+                accessibilityRole="button"
+                accessibilityLabel="History">
+                <Text style={styles.profileLabel}>History</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => router.push('/profile')}
+                hitSlop={10}
+                style={({ pressed }) => [styles.profileButton, pressed && styles.pressed]}
+                accessibilityRole="button"
+                accessibilityLabel="Profile">
+                <Text style={styles.profileLabel}>Profile</Text>
+              </Pressable>
+            </View>
           </View>
 
           {!!message && <Text style={styles.message}>{message}</Text>}
@@ -697,6 +707,7 @@ const styles = StyleSheet.create({
   },
   timeValue: { color: GAME.colors.text, fontSize: 18, fontWeight: '700' },
   topRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  topButtons: { flexDirection: 'row', gap: 8 },
   profileButton: {
     paddingVertical: 8,
     paddingHorizontal: 14,
