@@ -1,7 +1,15 @@
 import { foodStyles } from '@/components/food/food-ui';
 import { GAME } from '@/constants/game-theme';
 import { POINTS } from '@/engine';
-import { type DayLog, dayLabel, exercisesDone, fetchHistory, HISTORY_DAYS, type HistoryDay } from '@/lib/day-history';
+import {
+  type DayLog,
+  dayLabel,
+  exercisesDone,
+  fetchHistory,
+  HISTORY_DAYS,
+  type HistoryDay,
+  moodEmoji,
+} from '@/lib/day-history';
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
@@ -97,6 +105,7 @@ function daySummary(log: DayLog): string {
   const exercises = exercisesDone(log);
   if (exercises > 0) parts.push(`${exercises} exercise${exercises === 1 ? '' : 's'}`);
   if (log.sleep_hours != null) parts.push(`${log.sleep_hours} h sleep`);
+  if (log.habit_done) parts.push('habit ✓');
   return parts.length ? parts.join(' · ') : 'Nothing logged';
 }
 
@@ -111,7 +120,10 @@ function DayRow({ day }: { day: HistoryDay }) {
       style={({ pressed }) => [styles.day, !log && styles.dayEmpty, pressed && foodStyles.pressed]}
       accessibilityRole="button">
       <View style={styles.dayText}>
-        <Text style={styles.dayName}>{dayLabel(day.date)}</Text>
+        <Text style={styles.dayName}>
+          {dayLabel(day.date)}
+          {log && moodEmoji(log.mood_rating) ? `  ${moodEmoji(log.mood_rating)}` : ''}
+        </Text>
         <Text style={styles.dayDetail} numberOfLines={2}>
           {log ? daySummary(log) : 'App not opened'}
         </Text>

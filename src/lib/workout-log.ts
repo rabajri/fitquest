@@ -1,4 +1,4 @@
-import { type TodayWorkout, workoutForDate } from '@/engine';
+import { applySwaps, type ExerciseSwaps, type TodayWorkout, workoutForDate } from '@/engine';
 import { supabase } from '@/lib/supabase';
 
 /** The Gym Setup answers that shape today's workout. */
@@ -14,8 +14,22 @@ export type WorkoutSetup = {
 export const WORKOUT_SETUP_COLUMNS =
   'wants_workout, selected_days, session_duration_minutes, target_muscles, equipment, machine_types';
 
-/** Today's workout for this plan, or null if the user chose step tracking instead. */
-export function todayWorkout(setup: WorkoutSetup, date = new Date()): TodayWorkout | null {
+/**
+ * Today's workout for this plan, or null if the user chose step tracking instead.
+ * Pass today's swaps to get the list as the user changed it.
+ */
+export function todayWorkout(
+  setup: WorkoutSetup,
+  date = new Date(),
+  swaps?: ExerciseSwaps | null
+): TodayWorkout | null {
+  const planned = plannedWorkout(setup, date);
+  if (!planned || planned.kind !== 'workout' || !swaps) return planned;
+  return { ...planned, exercises: applySwaps(planned.exercises, swaps) };
+}
+
+/** Today's workout as planned, before any swaps. */
+export function plannedWorkout(setup: WorkoutSetup, date = new Date()): TodayWorkout | null {
   if (!setup.wants_workout) return null;
   return workoutForDate({
     date,
@@ -47,22 +61,29 @@ export async function fetchWorkoutSetup(): Promise<WorkoutSetup> {
   return data;
 }
 
-/** Today's log row and the exercises already ticked. The dashboard creates the row. */
-export async function fetchTodayWorkoutLog(date: string): Promise<{ id: string; done: string[] }> {
+/** Today's log row, the exercises already ticked and today's swaps. The dashboard creates the row. */
+export async function fetchTodayWorkoutLog(
+  date: string
+): Promise<{ id: string; done: string[]; swaps: ExerciseSwaps }> {
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) throw new Error('Not logged in.');
   const { data, error } = await supabase
     .from('daily_logs')
-    .select('id, workout_done')
+    .select('id, workout_done, workout_swaps')
     .eq('user_id', user.id)
     .eq('log_date', date)
     .maybeSingle();
   if (error) throw error;
   if (!data) throw new Error("Today's log isn't ready yet. Open the dashboard first.");
-  return { id: data.id, done: data.workout_done ?? [] };
+  return { id: data.id, done: data.workout_done ?? [], swaps: (data.workout_swaps as ExerciseSwaps | null) ?? {} };
 }
 
 export async function saveWorkoutDone(logId: string, done: string[]): Promise<void> {
   const { error } = await supabase.from('daily_logs').update({ workout_done: done }).eq('id', logId);
+  if (error) throw error;
+}
+
+export async function saveWorkoutSwaps(logId: string, swaps: ExerciseSwaps): Promise<void> {
+  const { error } = await supabase.from('daily_logs').update({ workout_swaps: swaps }).eq('id', logId);
   if (error) throw error;
 }

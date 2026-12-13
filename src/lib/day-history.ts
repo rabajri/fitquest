@@ -23,13 +23,16 @@ export type DayLog = {
   sleep_wake_time: string | null;
   sleep_hours: number | null;
   workout_done: string[] | null;
+  habit_id: string | null;
+  habit_done: boolean;
+  mood_rating: number | null;
 };
 
 /** A calendar day in the history list. `log` is null when the app wasn't opened that day. */
 export type HistoryDay = { date: string; log: DayLog | null };
 
 const DAY_COLUMNS =
-  'log_date, points_earned, calorie_target, calorie_logged, protein_target, protein_logged, fat_target, fat_logged, carb_target, carb_logged, water_target_liters, water_logged_liters, steps_target, steps_logged, meals_logged, sleep_bedtime, sleep_wake_time, sleep_hours, workout_done';
+  'log_date, points_earned, calorie_target, calorie_logged, protein_target, protein_logged, fat_target, fat_logged, carb_target, carb_logged, water_target_liters, water_logged_liters, steps_target, steps_logged, meals_logged, sleep_bedtime, sleep_wake_time, sleep_hours, workout_done, habit_id, habit_done, mood_rating';
 
 /** How far back the history list goes. */
 export const HISTORY_DAYS = 60;
@@ -60,6 +63,8 @@ function toDayLog(row: Record<string, unknown>): DayLog {
     steps_logged: n('steps_logged'),
     meals_logged: n('meals_logged'),
     sleep_hours: maybe('sleep_hours'),
+    habit_done: !!row.habit_done,
+    mood_rating: maybe('mood_rating'),
   };
 }
 
@@ -122,6 +127,13 @@ export function longDayLabel(date: string): string {
     month: 'long',
     year: 'numeric',
   });
+}
+
+/** Mood faces for ratings 1 (low) to 5 (great). */
+export const MOOD_EMOJI = ['😞', '🙁', '😐', '🙂', '😄'];
+
+export function moodEmoji(rating: number | null): string | null {
+  return rating ? (MOOD_EMOJI[rating - 1] ?? null) : null;
 }
 
 /** Number of exercises ticked that day. */

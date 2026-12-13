@@ -14,6 +14,7 @@ import { WEIGHT_LIMITS_KG } from '@/engine/constants';
 import { getHealthyWeightRangeKg } from '@/lib/bmi';
 import { parseDecimal } from '@/lib/numbers';
 import { supabase } from '@/lib/supabase';
+import { recordWeighIn } from '@/lib/weigh-ins';
 import { kgToLb, lbToKg } from '@/lib/units';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
@@ -24,6 +25,8 @@ export default function OnboardingGoalScreen() {
   // edit=1 when opened from the profile: saved answers are filled in
   const isEditing = useLocalSearchParams<{ edit?: string }>().edit === '1';
   const filledIn = useRef(false);
+  // The saved weight when editing, to tell if the user typed a new one
+  const savedWeightKg = useRef<number | null>(null);
   // Weight loss is the only available goal for now
   const [goal, setGoal] = useState<Goal>('lose_weight');
   const [currentWeight, setCurrentWeight] = useState('');
@@ -79,6 +82,7 @@ export default function OnboardingGoalScreen() {
             .maybeSingle();
           if (saved) {
             const show = (kg: number) => String(Math.round((imperial ? kgToLb(kg) : kg) * 10) / 10);
+            savedWeightKg.current = saved.current_weight_kg;
             if (saved.current_weight_kg) setCurrentWeight(show(saved.current_weight_kg));
             if (saved.target_weight_kg) setTargetWeight(show(saved.target_weight_kg));
             setWantsWorkout(saved.wants_workout);
@@ -168,6 +172,18 @@ export default function OnboardingGoalScreen() {
     if (error) {
       setMessage(`Error: ${error.message}`);
       return;
+    }
+
+    // The first weight, or a newly typed one, is also today's weigh-in
+    const weightChanged =
+      savedWeightKg.current === null || Math.abs(savedWeightKg.current - currentWeightKg) > 0.1;
+    if (weightChanged) {
+      try {
+        await recordWeighIn(currentWeightKg);
+      } catch (e) {
+        setMessage(`Could not save your weigh-in: ${(e as Error).message}`);
+        return;
+      }
     }
 
     // Everyone ends at Reality Check, where the plan is calculated.

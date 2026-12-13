@@ -148,3 +148,41 @@ export function canDo(exercise: Exercise, have: Equipment): boolean {
 export function exercisesFor(muscle: Muscle, have: Equipment): Exercise[] {
   return EXERCISES.filter((e) => e.muscle === muscle && canDo(e, have));
 }
+
+const EXERCISE_BY_ID = new Map(EXERCISES.map((e) => [e.id, e]));
+
+/** Today's swaps: original exercise id → the one the user picked instead. */
+export type ExerciseSwaps = Record<string, string>;
+
+/** Today's list with the user's swaps put in place (same position, same muscle). */
+export function applySwaps(exercises: Exercise[], swaps: ExerciseSwaps | null | undefined): Exercise[] {
+  if (!swaps) return exercises;
+  return exercises.map((e) => {
+    const swapped = swaps[e.id] ? EXERCISE_BY_ID.get(swaps[e.id]!) : undefined;
+    return swapped && swapped.muscle === e.muscle ? swapped : e;
+  });
+}
+
+/**
+ * The next exercise for the same muscle that the user's equipment allows and isn't already in today's list.
+ * Tapping swap again moves on through the list, coming back round to the planned one. Null if there is no other.
+ */
+export function nextSwap(current: Exercise, todaysIds: string[], have: Equipment): Exercise | null {
+  const options = exercisesFor(current.muscle, have).filter(
+    (e) => e.id === current.id || !todaysIds.includes(e.id)
+  );
+  if (options.length < 2) return null;
+  const i = options.findIndex((e) => e.id === current.id);
+  return options[(i + 1) % options.length]!;
+}
+
+/** Records a swap of `fromId` (as shown now) to `toId`, keyed by the originally planned exercise. */
+export function recordSwap(swaps: ExerciseSwaps, plannedIds: string[], fromId: string, toId: string): ExerciseSwaps {
+  const original = plannedIds.includes(fromId)
+    ? fromId
+    : (Object.keys(swaps).find((key) => swaps[key] === fromId) ?? fromId);
+  const next = { ...swaps };
+  if (toId === original) delete next[original];
+  else next[original] = toId;
+  return next;
+}

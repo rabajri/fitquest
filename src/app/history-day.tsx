@@ -1,7 +1,7 @@
 import { FoodRow, foodStyles } from '@/components/food/food-ui';
 import { GAME } from '@/constants/game-theme';
-import { POINTS } from '@/engine';
-import { type DayLog, exercisesDone, fetchDay, longDayLabel } from '@/lib/day-history';
+import { habitById, POINTS } from '@/engine';
+import { type DayLog, exercisesDone, fetchDay, longDayLabel, moodEmoji } from '@/lib/day-history';
 import { formatClock, timeToDate } from '@/lib/dates';
 import { describeServing, fetchEntries, type FoodEntry, MEALS, scaleNutrition } from '@/lib/food-log';
 import { router, useLocalSearchParams } from 'expo-router';
@@ -91,11 +91,16 @@ export default function HistoryDayScreen() {
               })}
               {foods.length === 0 && <Text style={foodStyles.muted}>No foods logged this day.</Text>}
 
-              <Card title="Water, movement and sleep">
+              <Card title="Daily tasks">
                 <Row
                   label="Water"
                   value={`${log.water_logged_liters} / ${log.water_target_liters ?? '?'} L`}
                 />
+                <Row label="Habit" value={habitText(log)} />
+                <Row label="Mood" value={moodEmoji(log.mood_rating) ?? 'Not rated'} />
+              </Card>
+
+              <Card title="Movement and sleep">
                 {log.steps_target !== null ? (
                   <Row
                     label="Steps"
@@ -118,6 +123,12 @@ export default function HistoryDayScreen() {
 
 function amount(n: number | null): string {
   return n == null ? '?' : Math.round(n).toLocaleString();
+}
+
+function habitText(log: DayLog): string {
+  const habit = habitById(log.habit_id);
+  if (!habit) return 'None';
+  return `${log.habit_done ? '✓' : '✗'} ${habit.text}`;
 }
 
 function workoutText(log: DayLog): string {

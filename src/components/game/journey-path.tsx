@@ -6,6 +6,8 @@ type Props = {
   /** Body weight at the start, then at the end of each marker (the last one is the goal). */
   weightsKg: number[];
   weeks: number | null;
+  /** Latest weigh-in, drawn as "you are here" on the path. */
+  currentKg?: number | null;
 };
 
 const WIDTH = 350;
@@ -21,7 +23,26 @@ function formatKg(kg: number) {
   return Number(kg.toFixed(1)).toString();
 }
 
-export function JourneyPath({ weightsKg, weeks }: Props) {
+/** Where a weight falls on the path: between the two stops around it. */
+function positionFor(kg: number, weightsKg: number[], points: { x: number; y: number }[]) {
+  const last = weightsKg.length - 1;
+  if (kg >= weightsKg[0]!) return points[0]!;
+  if (kg <= weightsKg[last]!) return points[last]!;
+  for (let i = 0; i < last; i++) {
+    const high = weightsKg[i]!;
+    const low = weightsKg[i + 1]!;
+    if (kg <= high && kg >= low) {
+      const t = high === low ? 0 : (high - kg) / (high - low);
+      return {
+        x: points[i]!.x + (points[i + 1]!.x - points[i]!.x) * t,
+        y: points[i]!.y + (points[i + 1]!.y - points[i]!.y) * t,
+      };
+    }
+  }
+  return points[0]!;
+}
+
+export function JourneyPath({ weightsKg, weeks, currentKg }: Props) {
   const count = weightsKg.length;
   if (count < 2) return null;
 
@@ -34,6 +55,7 @@ export function JourneyPath({ weightsKg, weeks }: Props) {
     count <= MAX_LABELLED_POINTS || i === 0 || i === count - 1 || i % 2 === 0;
 
   const startKg = weightsKg[0]!;
+  const you = currentKg != null ? positionFor(currentKg, weightsKg, points) : null;
   const goalKg = weightsKg[count - 1]!;
 
   return (
@@ -42,6 +64,7 @@ export function JourneyPath({ weightsKg, weeks }: Props) {
         <Text style={styles.title}>
           {formatKg(startKg)} kg → {formatKg(goalKg)} kg
         </Text>
+        {currentKg != null && <Text style={styles.now}>Now {formatKg(currentKg)} kg</Text>}
         {weeks !== null && <Text style={styles.muted}>{weeks} weeks</Text>}
       </View>
 
@@ -84,8 +107,14 @@ export function JourneyPath({ weightsKg, weeks }: Props) {
             </SvgText>
           ) : null,
         )}
+        {you && (
+          <>
+            <Circle cx={you.x} cy={you.y} r={12} fill={GAME.colors.primary} opacity={0.25} />
+            <Circle cx={you.x} cy={you.y} r={7} fill={GAME.colors.primary} stroke={GAME.colors.text} strokeWidth={2} />
+          </>
+        )}
         <SvgText x={points[0]!.x} y={158} fontSize={11} fill={GAME.colors.textMuted} textAnchor="middle">
-          You
+          Start
         </SvgText>
         <SvgText
           x={points[count - 1]!.x - 3}
@@ -117,5 +146,6 @@ const styles = StyleSheet.create({
   header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline' },
   title: { color: GAME.colors.text, fontSize: 15, fontWeight: '700' },
   muted: { color: GAME.colors.textMuted, fontSize: 13 },
+  now: { color: GAME.colors.primary, fontSize: 13, fontWeight: '700' },
   caption: { color: GAME.colors.textMuted, fontSize: 13, lineHeight: 19 },
 });

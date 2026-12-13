@@ -1,11 +1,10 @@
-import { foodStyles, GameButton, GameField } from '@/components/food/food-ui';
+import { foodStyles, GameButton } from '@/components/food/food-ui';
 import { GAME } from '@/constants/game-theme';
-import { BODY_ZONES, FOCUS, levelFromXp, WEIGHT_LIMITS_KG } from '@/engine';
+import { BODY_ZONES, FOCUS, levelFromXp } from '@/engine';
 import { dailyActivityLabel } from '@/lib/daily-activity';
-import { parseDecimal } from '@/lib/numbers';
-import { parseLocalDate, rebuildPlan } from '@/lib/plan-builder';
+import { parseLocalDate } from '@/lib/plan-builder';
 import { supabase } from '@/lib/supabase';
-import { cmToInches, kgToLb, lbToKg } from '@/lib/units';
+import { cmToInches, kgToLb } from '@/lib/units';
 import { WORKOUT_SETUP_COLUMNS, type WorkoutSetup } from '@/lib/workout-log';
 import { type Href, router, useFocusEffect } from 'expo-router';
 import { type ReactNode, useCallback, useState } from 'react';
@@ -81,10 +80,6 @@ export default function ProfileScreen() {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [plan, setPlan] = useState<Plan | null>(null);
   const [message, setMessage] = useState('');
-  const [weightInput, setWeightInput] = useState('');
-  const [savingWeight, setSavingWeight] = useState(false);
-  // Set when a new weight needs a new goal date or target
-  const [fixGoal, setFixGoal] = useState<'date' | 'target' | null>(null);
 
   const load = useCallback(async () => {
     const { data: { user } } = await supabase.auth.getUser();
@@ -128,45 +123,6 @@ export default function ProfileScreen() {
   const imperial = profile?.unit_system === 'imperial';
   const unit = imperial ? 'lb' : 'kg';
   const showWeight = (kg: number) => `${round1(imperial ? kgToLb(kg) : kg)} ${unit}`;
-
-  async function handleSaveWeight() {
-    if (!plan) return;
-    const typed = parseDecimal(weightInput);
-    const kg = imperial ? lbToKg(typed) : typed;
-    if (!(kg >= WEIGHT_LIMITS_KG.min && kg <= WEIGHT_LIMITS_KG.max)) {
-      setMessage('Please enter your weight as a number, e.g. 78.5.');
-      return;
-    }
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) return;
-    setSavingWeight(true);
-    setFixGoal(null);
-    setMessage('Updating your plan...');
-
-    const { error } = await supabase
-      .from('user_plans')
-      .update({ current_weight_kg: Math.round(kg * 10) / 10 })
-      .eq('user_id', user.id);
-    if (error) {
-      setMessage(`Could not save: ${error.message}`);
-      setSavingWeight(false);
-      return;
-    }
-
-    // Lighter body = fewer calories needed, so the plan is worked out again
-    const result = plan.end_date
-      ? await rebuildPlan(parseLocalDate(plan.end_date))
-      : ({ ok: false, message: 'No goal date yet. Tap Edit to set one.' } as const);
-    setSavingWeight(false);
-    setWeightInput('');
-    if (result.ok) {
-      setMessage('Weight saved. Your daily targets are updated.');
-    } else {
-      setMessage(`Weight saved. ${result.message}`);
-      setFixGoal('goalReached' in result && result.goalReached ? 'target' : 'date');
-    }
-    load();
-  }
 
   async function handleUnits(next: 'metric' | 'imperial') {
     const { data: { user } } = await supabase.auth.getUser();
@@ -277,28 +233,7 @@ export default function ProfileScreen() {
                 {plan.target_weight_kg && <Row label="Target weight" value={showWeight(plan.target_weight_kg)} />}
                 {plan.end_date && <Row label="Goal date" value={formatDate(parseLocalDate(plan.end_date))} />}
 
-                <View style={styles.weightRow}>
-                  <GameField
-                    label="New weigh-in"
-                    placeholder={imperial ? 'e.g. 172' : 'e.g. 78.5'}
-                    value={weightInput}
-                    onChangeText={setWeightInput}
-                    keyboardType="decimal-pad"
-                    suffix={unit}
-                    containerStyle={styles.flex}
-                  />
-                </View>
-                <GameButton
-                  label={savingWeight ? 'Saving…' : 'Update my weight'}
-                  onPress={handleSaveWeight}
-                  disabled={savingWeight || !weightInput}
-                />
-                {fixGoal === 'date' && (
-                  <GameButton label="Pick a new goal date" tone="quiet" onPress={edit('/onboarding-reality-check')} />
-                )}
-                {fixGoal === 'target' && (
-                  <GameButton label="Set a new target" tone="quiet" onPress={edit('/onboarding-goal')} />
-                )}
+                <GameButton label="Weigh in and see progress" onPress={() => router.push('/weight')} />
               </Section>
             )}
 
@@ -416,7 +351,6 @@ const styles = StyleSheet.create({
   rowLabel: { color: GAME.colors.textMuted, fontSize: 14 },
   rowValue: { flex: 1, color: GAME.colors.text, fontSize: 14, fontWeight: '600', textAlign: 'right' },
   note: { color: GAME.colors.textMuted, fontSize: 13, lineHeight: 19 },
-  weightRow: { flexDirection: 'row' },
   unitRow: { flexDirection: 'row', gap: 10 },
   unit: {
     flex: 1,

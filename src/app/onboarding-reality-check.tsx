@@ -13,6 +13,7 @@ import { earliestSafeDays } from '@/engine';
 import { addDays } from '@/lib/dates';
 import { parseLocalDate, rebuildPlan } from '@/lib/plan-builder';
 import { supabase } from '@/lib/supabase';
+import { setPlanStart } from '@/lib/weigh-ins';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
@@ -91,6 +92,13 @@ export default function OnboardingRealityCheckScreen() {
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) {
       setMessage('Not logged in.');
+      return;
+    }
+    // The journey is measured from today's weight
+    try {
+      await setPlanStart();
+    } catch (e) {
+      setMessage(`Error: ${(e as Error).message}`);
       return;
     }
     const { error: profileError } = await supabase

@@ -264,4 +264,25 @@ export const WORKOUT = {
   maxFocusShare: 0.5,
   /** Rest days are part of the plan, so they earn the full movement points. */
   restDayEarnsFullPoints: true,
+  /** Rest timer between sets, in seconds, and how much the +/- buttons change it. */
+  restSeconds: 60,
+  restStepSeconds: 15,
+} as const;
+
+export const WEIGH_IN = {
+  /** A weigh-in is asked for once a week. */
+  everyDays: 7,
+  /** The on-track check waits this long after the start, so early water loss doesn't fool it. */
+  onTrackAfterDays: 14,
+  /** Within this many kg of the planned weight counts as on track (normal day-to-day ups and downs). */
+  onTrackToleranceKg: 0.75,
+} as const;
+
+/** Daily tasks (spec 2.6): water target, one healthy habit, mood rating. Together worth POINTS.taskMax. */
+export const TASKS = {
+  count: 3,
+  /** A habit isn't shown again within this many days. */
+  habitNoRepeatDays: 5,
+  /** Mood is rated 1 (low) to 5 (great). */
+  moodMax: 5,
 } as const;

@@ -1,7 +1,7 @@
 import { FoodRow } from '@/components/food/food-ui';
 import { JourneyPath } from '@/components/game/journey-path';
 import { QuestCard } from '@/components/game/quest-card';
-import { FoodIcon, SleepIcon, StepsIcon, TasksIcon, WaterIcon } from '@/components/game/quest-icons';
+import { FoodIcon, SleepIcon, StepsIcon, TasksIcon } from '@/components/game/quest-icons';
 import { RankCard } from '@/components/game/rank-card';
 import { ScoreRing } from '@/components/game/score-ring';
 import { StreakRow } from '@/components/game/streak-row';
@@ -21,7 +21,14 @@ import {
   loggingPoints,
   movementPoints,
   WORKOUT,
+  TASKS,
+  daysBetween,
+  habitById,
+  pickHabit,
+  taskPoints,
+  tasksDone,
   rankLabel,
+  weighInDue,
   sleepHoursBetween,
   sleepPoints,
   streakPoints,
@@ -31,6 +38,8 @@ import {
 import { dateToTime, formatClock, timeToDate, todayLocalDate } from '@/lib/dates';
 import { describeServing, fetchEntries, type FoodEntry, MEALS, scaleNutrition } from '@/lib/food-log';
 import { supabase } from '@/lib/supabase';
+import { MOOD_EMOJI } from '@/lib/day-history';
+import { fetchLastWeighInDate } from '@/lib/weigh-ins';
 import { doneCount, todayWorkout, WORKOUT_SETUP_COLUMNS, type WorkoutSetup } from '@/lib/workout-log';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -43,6 +52,8 @@ type PlanSummary = WorkoutSetup & {
   id: string;
   current_weight_kg: number;
   target_weight_kg: number | null;
+  start_weight_kg: number | null;
+  start_date: string | null;
   deadline_weeks: number | null;
   end_date: string | null;
   current_calorie_target: number | null;
@@ -75,10 +86,16 @@ type TodayLog = {
   sleep_hours: number | null;
   /** Ids of today's exercises that are ticked. */
   workout_done: string[] | null;
+  /** Exercises the user swapped today: planned id → chosen id. */
+  workout_swaps: Record<string, string> | null;
+  /** Today's habit (from the habit bank), whether it's ticked, and the 1–5 mood rating. */
+  habit_id: string | null;
+  habit_done: boolean;
+  mood_rating: number | null;
 };
 
 const LOG_COLUMNS =
-  'id, calorie_target, calorie_logged, protein_target, protein_logged, fat_target, fat_logged, carb_target, carb_logged, water_target_liters, water_logged_liters, steps_target, steps_logged, meals_logged, points_earned, sleep_bedtime, sleep_wake_time, sleep_hours, workout_done';
+  'id, calorie_target, calorie_logged, protein_target, protein_logged, fat_target, fat_logged, carb_target, carb_logged, water_target_liters, water_logged_liters, steps_target, steps_logged, meals_logged, points_earned, sleep_bedtime, sleep_wake_time, sleep_hours, workout_done, workout_swaps, habit_id, habit_done, mood_rating';
 
 type SleepField = 'bedtime' | 'wake';
 
@@ -113,6 +130,9 @@ export default function DashboardPlaceholder() {
   const [pastXp, setPastXp] = useState(0);
   const [savedPoints, setSavedPoints] = useState(0);
 
+  // Latest weigh-in date (null = none yet, undefined = not loaded), for the weekly reminder
+  const [lastWeighIn, setLastWeighIn] = useState<string | null | undefined>(undefined);
+
   // Reload every time the dashboard appears
   useFocusEffect(
     useCallback(() => {
@@ -126,7 +146,7 @@ export default function DashboardPlaceholder() {
         const { data: planData, error: planError } = await supabase
           .from('user_plans')
           .select(
-            `id, current_weight_kg, target_weight_kg, deadline_weeks, end_date, current_calorie_target, protein_grams, fat_grams, carb_grams, water_liters, step_goal, ${WORKOUT_SETUP_COLUMNS}`
+            `id, current_weight_kg, target_weight_kg, start_weight_kg, start_date, deadline_weeks, end_date, current_calorie_target, protein_grams, fat_grams, carb_grams, water_liters, step_goal, ${WORKOUT_SETUP_COLUMNS}`
           )
           .eq('user_id', user.id)
           .order('created_at', { ascending: false })
@@ -188,6 +208,10 @@ export default function DashboardPlaceholder() {
         setBedtime(timeToDate(todayLog.sleep_bedtime ?? SLEEP.defaultBedtime));
         setWakeTime(timeToDate(todayLog.sleep_wake_time ?? SLEEP.defaultWakeTime));
 
+        fetchLastWeighInDate()
+          .then(setLastWeighIn)
+          .catch(() => setLastWeighIn(undefined));
+
         fetchEntries(today)
           .then((entries) => {
             setFoods(entries);
@@ -198,7 +222,7 @@ export default function DashboardPlaceholder() {
         // Earlier days, for the streak and XP. A day with no row counts as nothing logged.
         const { data: pastRows } = await supabase
           .from('daily_logs')
-          .select('log_date, meals_logged, water_logged_liters, water_target_liters, steps_logged, sleep_hours, workout_done, points_earned')
+          .select('log_date, meals_logged, water_logged_liters, water_target_liters, steps_logged, sleep_hours, workout_done, mood_rating, habit_id, points_earned')
           .eq('user_id', user.id)
           .lt('log_date', today)
           .order('log_date', { ascending: true });
@@ -215,9 +239,26 @@ export default function DashboardPlaceholder() {
               steps: row.steps_logged,
               workoutDone: (row.workout_done ?? []).length > 0,
               sleepHours: row.sleep_hours,
+              mood: row.mood_rating,
             }),
           }))
         );
+
+        // Pick today's habit once and save it, so it stays the same all day
+        if (!todayLog.habit_id) {
+          const todaysWorkout = todayWorkout(planData);
+          const habit = pickHabit({
+            date: today,
+            path: todaysWorkout ? 'workout_path' : 'step_path',
+            isWorkoutDay: todaysWorkout?.kind === 'workout',
+            recentIds: (pastRows ?? []).map((row) => row.habit_id).filter((id): id is string => !!id),
+          });
+          const { error: habitError } = await supabase
+            .from('daily_logs')
+            .update({ habit_id: habit.id })
+            .eq('id', todayLog.id);
+          if (!habitError) setLog({ ...todayLog, habit_id: habit.id });
+        }
 
         setMessage('');
       }
@@ -241,6 +282,28 @@ export default function DashboardPlaceholder() {
     }
     setMessage('');
     setLog({ ...log, water_logged_liters: next });
+  }
+
+  async function handleToggleHabit() {
+    if (!log) return;
+    const next = !log.habit_done;
+    setLog({ ...log, habit_done: next });
+    const { error } = await supabase.from('daily_logs').update({ habit_done: next }).eq('id', log.id);
+    if (error) {
+      setLog({ ...log, habit_done: !next });
+      setMessage(`Could not save: ${error.message}`);
+    }
+  }
+
+  async function handleMood(rating: number) {
+    if (!log) return;
+    const before = log.mood_rating;
+    setLog({ ...log, mood_rating: rating });
+    const { error } = await supabase.from('daily_logs').update({ mood_rating: rating }).eq('id', log.id);
+    if (error) {
+      setLog({ ...log, mood_rating: before });
+      setMessage(`Could not save: ${error.message}`);
+    }
   }
 
   async function handleAddSteps() {
@@ -316,7 +379,7 @@ export default function DashboardPlaceholder() {
   const todayStepPoints =
     log && log.steps_target ? movementPoints(log.steps_logged, log.steps_target) : 0;
   // Workout users have no step goal: their movement points come from today's workout instead
-  const workout = plan && log && log.steps_target === null ? todayWorkout(plan) : null;
+  const workout = plan && log && log.steps_target === null ? todayWorkout(plan, undefined, log.workout_swaps) : null;
   const exercisesDone = doneCount(workout, log?.workout_done ?? []);
   const todayWorkoutPoints =
     workout?.kind === 'workout'
@@ -328,8 +391,18 @@ export default function DashboardPlaceholder() {
   const sleepRange = `${SLEEP.fullFromHours}–${SLEEP.fullToHours} h`;
   const todaySleepPoints =
     log && log.sleep_hours != null ? sleepPoints(log.sleep_hours) : 0;
-  // Daily tasks are not tracked yet, so they count as 0 for now
-  const todayTotalPoints = todayFoodPoints + todayMovementPoints + todaySleepPoints;
+  // Daily tasks: water target, today's habit, mood rating
+  const tasks = log
+    ? tasksDone({
+        waterLiters: log.water_logged_liters,
+        waterTargetLiters: log.water_target_liters,
+        habitDone: log.habit_done,
+        mood: log.mood_rating,
+      })
+    : null;
+  const todayTaskPoints = tasks ? Math.round(taskPoints(tasks.done, tasks.total) * 10) / 10 : 0;
+  const habit = habitById(log?.habit_id);
+  const todayTotalPoints = todayFoodPoints + todayMovementPoints + todayTaskPoints + todaySleepPoints;
 
   // Logging bonus and streak (rules live in the engine). Mood is not tracked yet.
   const loggedToday = log
@@ -340,6 +413,7 @@ export default function DashboardPlaceholder() {
         steps: log.steps_logged,
         workoutDone: exercisesDone > 0,
         sleepHours: log.sleep_hours,
+        mood: log.mood_rating,
       }
     : null;
   const itemsLoggedToday = loggedToday ? loggedItemCount(loggedToday) : 0;
@@ -375,15 +449,23 @@ export default function DashboardPlaceholder() {
   }, [log?.id, totalPointsToday, savedPoints]);
 
   // The weights drawn on the journey path (from the engine)
+  // Measured from the fixed start, so a new weigh-in moves "you", not the path
+  const journeyDays =
+    plan?.start_date && plan.end_date
+      ? daysBetween(plan.start_date, plan.end_date)
+      : plan?.deadline_weeks
+        ? plan.deadline_weeks * 7
+        : null;
   const journeyWeights =
-    plan && plan.target_weight_kg && plan.deadline_weeks
+    plan && plan.target_weight_kg && journeyDays && journeyDays > 0
       ? weightPath({
           goal: 'lose_weight',
-          startKg: plan.current_weight_kg,
+          startKg: plan.start_weight_kg ?? plan.current_weight_kg,
           targetKg: plan.target_weight_kg,
-          totalDays: plan.deadline_weeks * 7,
+          totalDays: journeyDays,
         })
       : null;
+  const weighIn = lastWeighIn === undefined ? null : weighInDue(lastWeighIn, today);
 
   return (
     <View style={styles.container}>
@@ -443,6 +525,20 @@ export default function DashboardPlaceholder() {
                 streakBonusMax={POINTS.streakCapPoints}
                 atRisk={streakInfo.atRisk && itemsLoggedToday < STREAK.minItemsPerDay}
               />
+
+              {weighIn?.due && (
+                <Pressable
+                  onPress={() => router.push('/weight')}
+                  style={({ pressed }) => [styles.weighIn, pressed && styles.pressed]}
+                  accessibilityRole="button">
+                  <Text style={styles.weighInEmoji}>⚖️</Text>
+                  <View style={styles.weighInText}>
+                    <Text style={styles.weighInTitle}>Weigh-in day</Text>
+                    <Text style={styles.weighInDetail}>Takes 10 seconds and keeps your plan accurate.</Text>
+                  </View>
+                  <Text style={styles.weighInArrow}>›</Text>
+                </Pressable>
+              )}
 
               <Text style={styles.sectionTitle}>Daily quests</Text>
 
@@ -556,18 +652,78 @@ export default function DashboardPlaceholder() {
                 />
               )}
 
-              <QuestCard
-                icon={<WaterIcon />}
-                accent={GAME.quest.water}
-                title="Water"
-                subtitle={`${log.water_logged_liters} / ${log.water_target_liters ?? '?'} L`}
-                chipText="Tracked"
-                chipStyle="neutral"
-                progress={share(log.water_logged_liters, log.water_target_liters)}
-                actionLabel={`+ ${LOGGING.waterStepLiters * 1000} ml`}
-                onAction={handleAddWater}
-                actionStyle="primary"
-              />
+              {tasks && (
+                <QuestCard
+                  icon={<TasksIcon />}
+                  accent={GAME.quest.tasks}
+                  title="Daily tasks"
+                  subtitle={`${tasks.done} of ${tasks.total} done`}
+                  chipText={`${todayTaskPoints} / ${POINTS.taskMax}`}
+                  chipStyle={tasks.done === tasks.total ? 'complete' : tasks.done > 0 ? 'earning' : 'neutral'}
+                  progress={tasks.done / tasks.total}>
+                  <View style={styles.task}>
+                    <TaskCheck done={tasks.water} />
+                    <View style={styles.taskText}>
+                      <Text style={styles.taskName}>💧 Drink your water</Text>
+                      <Text style={styles.taskDetail}>
+                        {log.water_logged_liters} / {log.water_target_liters ?? '?'} L
+                      </Text>
+                    </View>
+                    <Pressable
+                      onPress={handleAddWater}
+                      style={({ pressed }) => [styles.taskButton, pressed && styles.pressed]}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Add ${LOGGING.waterStepLiters * 1000} ml of water`}>
+                      <Text style={styles.taskButtonLabel}>+ {LOGGING.waterStepLiters * 1000} ml</Text>
+                    </Pressable>
+                  </View>
+
+                  {habit && (
+                    <Pressable
+                      onPress={handleToggleHabit}
+                      style={({ pressed }) => [styles.task, pressed && styles.pressed]}
+                      accessibilityRole="checkbox"
+                      accessibilityState={{ checked: log.habit_done }}>
+                      <TaskCheck done={log.habit_done} />
+                      <View style={styles.taskText}>
+                        <Text style={[styles.taskName, log.habit_done && styles.taskNameDone]}>{habit.text}</Text>
+                        <Text style={styles.taskDetail}>Today&apos;s habit · tap when done</Text>
+                      </View>
+                    </Pressable>
+                  )}
+
+                  <View style={styles.task}>
+                    <TaskCheck done={tasks.mood} />
+                    <View style={styles.taskText}>
+                      <Text style={styles.taskName}>How do you feel today?</Text>
+                      <View style={styles.moodRow}>
+                        {MOOD_EMOJI.map((emoji, i) => {
+                          const rating = i + 1;
+                          const picked = log.mood_rating === rating;
+                          return (
+                            <Pressable
+                              key={rating}
+                              onPress={() => handleMood(rating)}
+                              hitSlop={4}
+                              style={({ pressed }) => [
+                                styles.mood,
+                                picked && styles.moodPicked,
+                                pressed && styles.pressed,
+                              ]}
+                              accessibilityRole="button"
+                              accessibilityLabel={`Mood ${rating} of ${TASKS.moodMax}`}
+                              accessibilityState={{ selected: picked }}>
+                              <Text style={[styles.moodEmoji, log.mood_rating !== null && !picked && styles.moodFaded]}>
+                                {emoji}
+                              </Text>
+                            </Pressable>
+                          );
+                        })}
+                      </View>
+                    </View>
+                  </View>
+                </QuestCard>
+              )}
 
               <QuestCard
                 icon={<SleepIcon />}
@@ -613,24 +769,35 @@ export default function DashboardPlaceholder() {
                   />
                 )}
               </QuestCard>
-
-              <QuestCard
-                icon={<TasksIcon color={GAME.colors.textMuted} />}
-                title="Daily tasks"
-                subtitle="Coming soon · worth 20 points"
-                dimmed
-              />
             </>
           )}
 
           {plan && journeyWeights && (
             <>
               <Text style={styles.sectionTitle}>Your journey</Text>
-              <JourneyPath weightsKg={journeyWeights} weeks={plan.deadline_weeks} />
+              <Pressable
+                onPress={() => router.push('/weight')}
+                style={({ pressed }) => pressed && styles.pressed}
+                accessibilityRole="button"
+                accessibilityLabel="Your weight">
+                <JourneyPath
+                  weightsKg={journeyWeights}
+                  weeks={journeyDays ? Math.round(journeyDays / 7) : null}
+                  currentKg={plan.current_weight_kg}
+                />
+              </Pressable>
             </>
           )}
         </ScrollView>
       </SafeAreaView>
+    </View>
+  );
+}
+
+function TaskCheck({ done }: { done: boolean }) {
+  return (
+    <View style={[styles.taskCheck, done && styles.taskCheckDone]}>
+      {done && <Text style={styles.taskCheckMark}>✓</Text>}
     </View>
   );
 }
@@ -708,6 +875,49 @@ const styles = StyleSheet.create({
   timeValue: { color: GAME.colors.text, fontSize: 18, fontWeight: '700' },
   topRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   topButtons: { flexDirection: 'row', gap: 8 },
+  task: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 4 },
+  taskText: { flex: 1, gap: 2 },
+  taskName: { color: GAME.colors.text, fontSize: 15, fontWeight: '600' },
+  taskNameDone: { textDecorationLine: 'line-through', opacity: 0.7 },
+  taskDetail: { color: GAME.colors.textMuted, fontSize: 13 },
+  taskCheck: {
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    borderWidth: 2,
+    borderColor: GAME.colors.edgeLight,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  taskCheckDone: { backgroundColor: GAME.quest.tasks, borderColor: GAME.quest.tasks },
+  taskCheckMark: { color: GAME.colors.onPrimary, fontSize: 14, fontWeight: '800' },
+  taskButton: {
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    borderRadius: GAME.radius.pill,
+    backgroundColor: GAME.quest.water,
+  },
+  taskButtonLabel: { color: GAME.colors.onPrimary, fontSize: 13, fontWeight: '700' },
+  moodRow: { flexDirection: 'row', gap: 6, marginTop: 4 },
+  mood: { padding: 4, borderRadius: 10, borderWidth: 2, borderColor: 'transparent' },
+  moodPicked: { borderColor: GAME.quest.tasks, backgroundColor: 'rgba(255, 122, 168, 0.14)' },
+  moodEmoji: { fontSize: 26 },
+  moodFaded: { opacity: 0.4 },
+  weighIn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    padding: 14,
+    borderRadius: GAME.radius.card,
+    backgroundColor: GAME.colors.surface,
+    borderWidth: 1,
+    borderColor: GAME.colors.reward,
+  },
+  weighInEmoji: { fontSize: 26 },
+  weighInText: { flex: 1, gap: 2 },
+  weighInTitle: { color: GAME.colors.text, fontSize: 16, fontWeight: '700' },
+  weighInDetail: { color: GAME.colors.textMuted, fontSize: 13, lineHeight: 18 },
+  weighInArrow: { color: GAME.colors.textMuted, fontSize: 24 },
   profileButton: {
     paddingVertical: 8,
     paddingHorizontal: 14,
