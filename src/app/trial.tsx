@@ -1,4 +1,5 @@
 import { foodStyles, GameButton, GameField } from '@/components/food/food-ui';
+import { MonthReportView } from '@/components/game/month-report';
 import { GAME } from '@/constants/game-theme';
 import { type NextTrial, rankLabel, WEIGHT_LIMITS_KG } from '@/engine';
 import {
@@ -252,6 +253,8 @@ function ResultView({ result, showWeight }: { result: TrialResult; showWeight: (
           <Row label="Next month" value={`${result.newCalorieTarget.toLocaleString()} kcal a day`} />
         )}
       </View>
+
+      {result.report && <MonthReportView report={result.report} />}
 
       {!rebuild.ok && (
         <View style={foodStyles.card}>

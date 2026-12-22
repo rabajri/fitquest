@@ -1,8 +1,9 @@
-import { nextTrial, type NextTrial, type RankId, scoreTrial, type TrialBand, type TrialScore } from '@/engine';
+import { addDaysToDate, type MonthReport, nextTrial, type NextTrial, type RankId, scoreTrial, type TrialBand, type TrialScore } from '@/engine';
 import { todayLocalDate } from '@/lib/dates';
 import { type RebuildResult } from '@/lib/plan-builder';
 import { supabase } from '@/lib/supabase';
 import { startGoal } from '@/lib/goal-change';
+import { fetchMonthReport } from '@/lib/trial-report';
 import { saveWeighIn } from '@/lib/weigh-ins';
 
 /** A finished trial, as saved in `monthly_trials`. */
@@ -120,6 +121,8 @@ export type TrialResult = {
   newCalorieTarget: number | null;
   /** Set when a pending goal started at this trial. */
   newGoal: { targetKg: number; endDate: string } | null;
+  /** The month behind this trial in numbers; null if it couldn't be loaded or the month is empty. */
+  report: MonthReport | null;
 };
 
 /**
@@ -137,6 +140,11 @@ export async function runTrial(weightKg: number, force = false): Promise<TrialRe
 
   // Scored against the current goal's markers, starting from its own start weight
   const offset = Math.min(plan.start_trials_done, trials.length);
+  const today = todayLocalDate();
+  // The month runs from the last trial (or the goal's start, if later) to yesterday; trial day starts the next month
+  const lastTrialDate = trials.length > 0 ? trials[trials.length - 1]!.trial_date : null;
+  const reportFrom = lastTrialDate && lastTrialDate > plan.start_date ? lastTrialDate : plan.start_date;
+  const reportTo = addDaysToDate(today, -1);
   const previousKg = trials.length > offset ? trials[trials.length - 1]!.weight_kg : plan.start_weight_kg;
   const rounded = Math.round(weightKg * 10) / 10;
   const score = scoreTrial({
@@ -154,7 +162,7 @@ export async function runTrial(weightKg: number, force = false): Promise<TrialRe
     user_id: userId,
     plan_id: plan.id,
     trial_number: next.number,
-    trial_date: todayLocalDate(),
+    trial_date: today,
     weight_kg: rounded,
     expected_kg: Math.round(score.expectedKg * 100) / 100,
     actual_kg: Math.round(score.actualKg * 100) / 100,
@@ -187,6 +195,16 @@ export async function runTrial(weightKg: number, force = false): Promise<TrialRe
     .eq('id', plan.id)
     .maybeSingle();
 
+  // The report is extra: if it can't be loaded, the trial still counts
+  let report: MonthReport | null = null;
+  if (reportFrom <= reportTo) {
+    try {
+      report = await fetchMonthReport(plan.id, reportFrom, reportTo);
+    } catch {
+      report = null;
+    }
+  }
+
   return {
     number: next.number,
     total: next.total,
@@ -194,6 +212,7 @@ export async function runTrial(weightKg: number, force = false): Promise<TrialRe
     rebuild,
     newCalorieTarget: updated?.current_calorie_target ?? null,
     newGoal,
+    report,
   };
 }
 

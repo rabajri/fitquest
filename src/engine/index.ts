@@ -22,3 +22,4 @@ export * from './workout-plan';
 export * from './day-math';
 export * from './habits';
 export * from './monthly-trial';
+export * from './trial-report';

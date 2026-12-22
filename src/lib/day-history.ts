@@ -98,6 +98,20 @@ export async function fetchHistory(): Promise<HistoryDay[]> {
   return days;
 }
 
+/** Every saved day from `from` to `to` ("YYYY-MM-DD", inclusive), oldest first. */
+export async function fetchDays(from: string, to: string): Promise<DayLog[]> {
+  const userId = await currentUserId();
+  const { data, error } = await supabase
+    .from('daily_logs')
+    .select(DAY_COLUMNS)
+    .eq('user_id', userId)
+    .gte('log_date', from)
+    .lte('log_date', to)
+    .order('log_date', { ascending: true });
+  if (error) throw new Error(error.message);
+  return (data ?? []).map(toDayLog);
+}
+
 /** One day's saved log, or null if nothing was saved that day. */
 export async function fetchDay(date: string): Promise<DayLog | null> {
   const userId = await currentUserId();
