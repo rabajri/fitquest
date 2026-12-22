@@ -228,7 +228,7 @@ export default function WorkoutScreen() {
 
 /** Counts down the rest between sets; buzzes and says "Next set" when it's over. */
 function RestTimer({ endsAt, onChange }: { endsAt: number; onChange: (endsAt: number | null) => void }) {
-  const [now, setNow] = useState(Date.now());
+  const [now, setNow] = useState(() => Date.now());
   const left = Math.max(Math.ceil((endsAt - now) / 1000), 0);
 
   useEffect(() => {

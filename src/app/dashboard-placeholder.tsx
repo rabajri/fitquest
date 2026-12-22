@@ -453,19 +453,20 @@ export default function DashboardPlaceholder() {
   const rank = plan?.current_rank ?? 'recruit';
 
   // Save today's points whenever they change, so tomorrow they count toward XP
+  const logId = log?.id;
   useEffect(() => {
-    if (!log) return;
+    if (!logId) return;
     const rounded = Math.round(totalPointsToday * 10) / 10;
     if (rounded === savedPoints) return;
 
     supabase
       .from('daily_logs')
       .update({ points_earned: rounded })
-      .eq('id', log.id)
+      .eq('id', logId)
       .then(({ error }) => {
         if (!error) setSavedPoints(rounded);
       });
-  }, [log?.id, totalPointsToday, savedPoints]);
+  }, [logId, totalPointsToday, savedPoints]);
 
   // The weights drawn on the journey path (from the engine)
   // Measured from the fixed start, so a new weigh-in moves "you", not the path
