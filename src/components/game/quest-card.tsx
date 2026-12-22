@@ -1,6 +1,8 @@
+/* eslint-disable react-hooks/refs -- Animated values live in refs, and the
+   component opts out of the React Compiler below: when the compiler optimised it, the animations stopped. */
 import { GAME } from '@/constants/game-theme';
 import type { ReactNode } from 'react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import { Animated, Easing, Pressable, StyleSheet, Text, View } from 'react-native';
 
 type ChipStyle = 'complete' | 'earning' | 'neutral';
@@ -39,10 +41,11 @@ export function QuestCard({
   actionStyle = 'secondary',
   dimmed = false,
 }: Props) {
+  'use no memo';
   const fillPercent = progress === undefined ? 0 : Math.min(Math.max(progress, 0), 1) * 100;
 
   // The bar slides to its new length instead of jumping
-  const [bar] = useState(() => new Animated.Value(fillPercent));
+  const bar = useRef(new Animated.Value(fillPercent)).current;
   useEffect(() => {
     Animated.timing(bar, {
       toValue: fillPercent,

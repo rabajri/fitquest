@@ -1,3 +1,5 @@
+/* eslint-disable react-hooks/refs, react-hooks/purity -- Animated values live in refs, and the
+   component opts out of the React Compiler below: when the compiler optimised it, the animations stopped. */
 import { GAME } from '@/constants/game-theme';
 import { useEffect, useRef, useState } from 'react';
 import { Animated, Easing, StyleSheet, Text, View } from 'react-native';
@@ -21,6 +23,7 @@ const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
 const IGNORE_CHANGES_MS = 2000;
 
 export function ScoreRing({ points, maxPoints, questPoints, goodDayAt }: Props) {
+  'use no memo';
   const target = maxPoints > 0 ? Math.min(points / maxPoints, 1) : 0;
   const isGoodDay = questPoints >= goodDayAt;
   // Teal while you build the day, gold once the day counts as a good one
@@ -28,7 +31,7 @@ export function ScoreRing({ points, maxPoints, questPoints, goodDayAt }: Props) 
 
   // The arc glides to its new length instead of jumping
   const [shown, setShown] = useState(target);
-  const [arc] = useState(() => new Animated.Value(target));
+  const arc = useRef(new Animated.Value(target)).current;
   useEffect(() => {
     const id = arc.addListener(({ value }) => setShown(value));
     return () => arc.removeListener(id);
@@ -44,17 +47,17 @@ export function ScoreRing({ points, maxPoints, questPoints, goodDayAt }: Props) 
 
   // "+N" floats up and the number pulses whenever points go up
   const previous = useRef(points);
-  const [mountedAt] = useState(() => Date.now());
-  const [popY] = useState(() => new Animated.Value(0));
-  const [popOpacity] = useState(() => new Animated.Value(0));
-  const [pulse] = useState(() => new Animated.Value(1));
+  const mountedAt = useRef(Date.now());
+  const popY = useRef(new Animated.Value(0)).current;
+  const popOpacity = useRef(new Animated.Value(0)).current;
+  const pulse = useRef(new Animated.Value(1)).current;
   const [gain, setGain] = useState(0);
 
   useEffect(() => {
     const diff = points - previous.current;
     previous.current = points;
     if (diff < 0.5) return;
-    if (Date.now() - mountedAt < IGNORE_CHANGES_MS) return;
+    if (Date.now() - mountedAt.current < IGNORE_CHANGES_MS) return;
 
     setGain(diff);
     popY.setValue(0);
@@ -70,7 +73,7 @@ export function ScoreRing({ points, maxPoints, questPoints, goodDayAt }: Props) 
       Animated.timing(pulse, { toValue: 1.18, duration: 140, useNativeDriver: true }),
       Animated.spring(pulse, { toValue: 1, useNativeDriver: true }),
     ]).start();
-  }, [points, mountedAt, popY, popOpacity, pulse]);
+  }, [points, popY, popOpacity, pulse]);
 
   const dash = `${CIRCUMFERENCE * shown} ${CIRCUMFERENCE}`;
 
