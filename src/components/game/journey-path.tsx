@@ -8,6 +8,8 @@ type Props = {
   weeks: number | null;
   /** Latest weigh-in, drawn as "you are here" on the path. */
   currentKg?: number | null;
+  /** Monthly Trials finished: those stops are filled in. */
+  stopsDone?: number;
 };
 
 const WIDTH = 350;
@@ -42,7 +44,7 @@ function positionFor(kg: number, weightsKg: number[], points: { x: number; y: nu
   return points[0]!;
 }
 
-export function JourneyPath({ weightsKg, weeks, currentKg }: Props) {
+export function JourneyPath({ weightsKg, weeks, currentKg, stopsDone = 0 }: Props) {
   const count = weightsKg.length;
   if (count < 2) return null;
 
@@ -79,16 +81,17 @@ export function JourneyPath({ weightsKg, weeks, currentKg }: Props) {
         />
         {points.map((p, i) => {
           const isStart = i === 0;
-          const isGoal = i === count - 1;
+          const isGoal = i === count - 1 && i > stopsDone;
+          const isDone = i > 0 && i <= stopsDone;
           return (
             <Circle
               key={i}
               cx={p.x}
               cy={p.y}
-              r={isStart || isGoal ? 8 : 6}
-              fill={isStart ? GAME.colors.primary : isGoal ? GAME.colors.reward : GAME.colors.surface}
-              stroke={isStart || isGoal ? undefined : GAME.colors.textMuted}
-              strokeWidth={isStart || isGoal ? 0 : 2}
+              r={isStart || i === count - 1 ? 8 : 6}
+              fill={isStart || isDone ? GAME.colors.primary : isGoal ? GAME.colors.reward : GAME.colors.surface}
+              stroke={isStart || isGoal || isDone ? undefined : GAME.colors.textMuted}
+              strokeWidth={isStart || isGoal || isDone ? 0 : 2}
             />
           );
         })}

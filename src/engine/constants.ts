@@ -269,15 +269,6 @@ export const WORKOUT = {
   restStepSeconds: 15,
 } as const;
 
-export const WEIGH_IN = {
-  /** A weigh-in is asked for once a week. */
-  everyDays: 7,
-  /** The on-track check waits this long after the start, so early water loss doesn't fool it. */
-  onTrackAfterDays: 14,
-  /** Within this many kg of the planned weight counts as on track (normal day-to-day ups and downs). */
-  onTrackToleranceKg: 0.75,
-} as const;
-
 /** Daily tasks (spec 2.6): water target, one healthy habit, mood rating. Together worth POINTS.taskMax. */
 export const TASKS = {
   count: 3,

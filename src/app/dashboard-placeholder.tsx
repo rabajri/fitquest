@@ -22,24 +22,26 @@ import {
   movementPoints,
   WORKOUT,
   TASKS,
+  type NextTrial,
+  type RankId,
   daysBetween,
   habitById,
   pickHabit,
   taskPoints,
   tasksDone,
   rankLabel,
-  weighInDue,
   sleepHoursBetween,
   sleepPoints,
   streakPoints,
   waterFullBonusItems,
   weightPath,
 } from '@/engine';
+import { ABOUT_YOU_TOTAL, type AboutYou, aboutYouDone, fetchAboutYou, injuryIds, saveAboutYou } from '@/lib/about-you';
 import { dateToTime, formatClock, timeToDate, todayLocalDate } from '@/lib/dates';
 import { describeServing, fetchEntries, type FoodEntry, MEALS, scaleNutrition } from '@/lib/food-log';
 import { supabase } from '@/lib/supabase';
 import { MOOD_EMOJI } from '@/lib/day-history';
-import { fetchLastWeighInDate } from '@/lib/weigh-ins';
+import { fetchTrialPlan, fetchTrials, fetchTrialXp, upcomingTrial } from '@/lib/monthly-trial';
 import { doneCount, todayWorkout, WORKOUT_SETUP_COLUMNS, type WorkoutSetup } from '@/lib/workout-log';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -54,6 +56,7 @@ type PlanSummary = WorkoutSetup & {
   target_weight_kg: number | null;
   start_weight_kg: number | null;
   start_date: string | null;
+  current_rank: RankId | null;
   deadline_weeks: number | null;
   end_date: string | null;
   current_calorie_target: number | null;
@@ -130,8 +133,10 @@ export default function DashboardPlaceholder() {
   const [pastXp, setPastXp] = useState(0);
   const [savedPoints, setSavedPoints] = useState(0);
 
-  // Latest weigh-in date (null = none yet, undefined = not loaded), for the weekly reminder
-  const [lastWeighIn, setLastWeighIn] = useState<string | null | undefined>(undefined);
+  // Monthly Trial: the next one (null = none left or no plan dates), finished count, and XP earned from trials
+  const [trial, setTrial] = useState<{ next: NextTrial | null; done: number } | null>(null);
+  const [trialXp, setTrialXp] = useState(0);
+  const [aboutYou, setAboutYou] = useState<AboutYou | null>(null);
 
   // Reload every time the dashboard appears
   useFocusEffect(
@@ -146,7 +151,7 @@ export default function DashboardPlaceholder() {
         const { data: planData, error: planError } = await supabase
           .from('user_plans')
           .select(
-            `id, current_weight_kg, target_weight_kg, start_weight_kg, start_date, deadline_weeks, end_date, current_calorie_target, protein_grams, fat_grams, carb_grams, water_liters, step_goal, ${WORKOUT_SETUP_COLUMNS}`
+            `id, current_weight_kg, target_weight_kg, start_weight_kg, start_date, current_rank, deadline_weeks, end_date, current_calorie_target, protein_grams, fat_grams, carb_grams, water_liters, step_goal, ${WORKOUT_SETUP_COLUMNS}`
           )
           .eq('user_id', user.id)
           .order('created_at', { ascending: false })
@@ -208,9 +213,17 @@ export default function DashboardPlaceholder() {
         setBedtime(timeToDate(todayLog.sleep_bedtime ?? SLEEP.defaultBedtime));
         setWakeTime(timeToDate(todayLog.sleep_wake_time ?? SLEEP.defaultWakeTime));
 
-        fetchLastWeighInDate()
-          .then(setLastWeighIn)
-          .catch(() => setLastWeighIn(undefined));
+        fetchTrialPlan()
+          .then(async (trialPlan) => {
+            const trials = trialPlan ? await fetchTrials(trialPlan.id) : [];
+            // Stops on the path count only trials of the current goal
+            const doneThisGoal = trialPlan ? trials.length - Math.min(trialPlan.start_trials_done, trials.length) : 0;
+            setTrial({ next: trialPlan ? upcomingTrial(trialPlan, trials) : null, done: doneThisGoal });
+          })
+          .catch(() => setTrial(null));
+        fetchTrialXp()
+          .then(setTrialXp)
+          .catch(() => setTrialXp(0));
 
         fetchEntries(today)
           .then((entries) => {
@@ -244,6 +257,10 @@ export default function DashboardPlaceholder() {
           }))
         );
 
+        // Optional answers: injuries filter today's habit, and the card asks for missing ones
+        const answers = await fetchAboutYou().catch(() => null);
+        setAboutYou(answers);
+
         // Pick today's habit once and save it, so it stays the same all day
         if (!todayLog.habit_id) {
           const todaysWorkout = todayWorkout(planData);
@@ -252,6 +269,7 @@ export default function DashboardPlaceholder() {
             path: todaysWorkout ? 'workout_path' : 'step_path',
             isWorkoutDay: todaysWorkout?.kind === 'workout',
             recentIds: (pastRows ?? []).map((row) => row.habit_id).filter((id): id is string => !!id),
+            injuries: injuryIds(answers),
           });
           const { error: habitError } = await supabase
             .from('daily_logs')
@@ -431,7 +449,8 @@ export default function DashboardPlaceholder() {
 
   // Everything earned today, and total XP (every earlier day plus today). 1 point = 1 XP.
   const totalPointsToday = todayTotalPoints + todayLoggingBonus + todayStreakBonus;
-  const levelInfo = levelFromXp(Math.round(pastXp + totalPointsToday));
+  const levelInfo = levelFromXp(Math.round(pastXp + trialXp + totalPointsToday));
+  const rank = plan?.current_rank ?? 'recruit';
 
   // Save today's points whenever they change, so tomorrow they count toward XP
   useEffect(() => {
@@ -465,7 +484,7 @@ export default function DashboardPlaceholder() {
           totalDays: journeyDays,
         })
       : null;
-  const weighIn = lastWeighIn === undefined ? null : weighInDue(lastWeighIn, today);
+
 
   return (
     <View style={styles.container}>
@@ -503,8 +522,8 @@ export default function DashboardPlaceholder() {
           {log && food && (
             <>
               <RankCard
-                rankId="recruit"
-                rankLabel={rankLabel('recruit')}
+                rankId={rank}
+                rankLabel={rankLabel(rank)}
                 level={levelInfo.level}
                 xpIntoLevel={levelInfo.xpIntoLevel}
                 xpForNext={levelInfo.xpForNext}
@@ -526,18 +545,47 @@ export default function DashboardPlaceholder() {
                 atRisk={streakInfo.atRisk && itemsLoggedToday < STREAK.minItemsPerDay}
               />
 
-              {weighIn?.due && (
+              {trial?.next?.due && (
                 <Pressable
-                  onPress={() => router.push('/weight')}
+                  onPress={() => router.push('/trial')}
                   style={({ pressed }) => [styles.weighIn, pressed && styles.pressed]}
                   accessibilityRole="button">
-                  <Text style={styles.weighInEmoji}>⚖️</Text>
+                  <Text style={styles.weighInEmoji}>⚔️</Text>
                   <View style={styles.weighInText}>
-                    <Text style={styles.weighInTitle}>Weigh-in day</Text>
-                    <Text style={styles.weighInDetail}>Takes 10 seconds and keeps your plan accurate.</Text>
+                    <Text style={styles.weighInTitle}>Monthly Trial day</Text>
+                    <Text style={styles.weighInDetail}>
+                      Month {trial.next.number} of {trial.next.total}: weigh in and see if you rank up.
+                    </Text>
                   </View>
                   <Text style={styles.weighInArrow}>›</Text>
                 </Pressable>
+              )}
+
+              {aboutYou && !aboutYou.about_you_dismissed && aboutYouDone(aboutYou) < ABOUT_YOU_TOTAL && (
+                <View style={styles.weighIn}>
+                  <Pressable
+                    onPress={() => router.push('/about-you')}
+                    style={({ pressed }) => [styles.aboutYouMain, pressed && styles.pressed]}
+                    accessibilityRole="button">
+                    <Text style={styles.weighInEmoji}>📝</Text>
+                    <View style={styles.weighInText}>
+                      <Text style={styles.weighInTitle}>
+                        Tell us more about you · {aboutYouDone(aboutYou)} of {ABOUT_YOU_TOTAL}
+                      </Text>
+                      <Text style={styles.weighInDetail}>A few taps to make your plan safer and more personal.</Text>
+                    </View>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => {
+                      setAboutYou({ ...aboutYou, about_you_dismissed: true });
+                      saveAboutYou({ about_you_dismissed: true }).catch(() => {});
+                    }}
+                    hitSlop={10}
+                    accessibilityRole="button"
+                    accessibilityLabel="Not now">
+                    <Text style={styles.notNow}>Not now</Text>
+                  </Pressable>
+                </View>
               )}
 
               <Text style={styles.sectionTitle}>Daily quests</Text>
@@ -784,8 +832,14 @@ export default function DashboardPlaceholder() {
                   weightsKg={journeyWeights}
                   weeks={journeyDays ? Math.round(journeyDays / 7) : null}
                   currentKg={plan.current_weight_kg}
+                  stopsDone={trial?.done ?? 0}
                 />
               </Pressable>
+              {trial?.next && !trial.next.due && (
+                <Text style={styles.nextTrial}>
+                  Next Monthly Trial in {trial.next.daysUntil} day{trial.next.daysUntil === 1 ? '' : 's'} ⚔️
+                </Text>
+              )}
             </>
           )}
         </ScrollView>
@@ -918,6 +972,9 @@ const styles = StyleSheet.create({
   weighInTitle: { color: GAME.colors.text, fontSize: 16, fontWeight: '700' },
   weighInDetail: { color: GAME.colors.textMuted, fontSize: 13, lineHeight: 18 },
   weighInArrow: { color: GAME.colors.textMuted, fontSize: 24 },
+  aboutYouMain: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 12 },
+  notNow: { color: GAME.colors.textMuted, fontSize: 13, fontWeight: '600' },
+  nextTrial: { color: GAME.colors.textMuted, fontSize: 13, textAlign: 'center' },
   profileButton: {
     paddingVertical: 8,
     paddingHorizontal: 14,

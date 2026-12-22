@@ -2,7 +2,7 @@ import { TASKS } from './constants';
 
 /**
  * The daily habit bank (spec 2.6). One habit is picked each day; it is the third daily task.
- * Injury and allergy filters are in the data already; they switch on once the profile asks about them.
+ * Injuries come from "More about you" in the profile (lib/about-you.ts).
  */
 
 export type HabitTag = 'diet' | 'movement' | 'sleep' | 'mindset';

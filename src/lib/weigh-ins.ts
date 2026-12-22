@@ -36,21 +36,7 @@ export async function fetchWeighIns(): Promise<WeighIn[]> {
   }));
 }
 
-/** The latest weigh-in date, or null if there is none. */
-export async function fetchLastWeighInDate(): Promise<string | null> {
-  const userId = await currentUserId();
-  const { data, error } = await supabase
-    .from('weigh_ins')
-    .select('weighed_on')
-    .eq('user_id', userId)
-    .order('weighed_on', { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  if (error) throw new Error(error.message);
-  return data?.weighed_on ?? null;
-}
-
-/** Saves today's weigh-in only (a second one today replaces the first). Used by onboarding. */
+/** Saves today's weigh-in only (a second one today replaces the first). Doesn't change the plan. */
 export async function recordWeighIn(weightKg: number, waistCm: number | null = null): Promise<void> {
   const userId = await currentUserId();
   const { error } = await supabase.from('weigh_ins').upsert(
@@ -66,7 +52,7 @@ export async function recordWeighIn(weightKg: number, waistCm: number | null = n
 }
 
 /**
- * A new weigh-in from the user: saved, made the current weight, and the plan is worked out again
+ * The Monthly Trial weigh-in: saved, made the current weight, and the plan is worked out again
  * (a lighter body needs fewer calories). The result says if the goal date or target needs changing.
  */
 export async function saveWeighIn(weightKg: number, waistCm: number | null = null): Promise<RebuildResult> {

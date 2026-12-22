@@ -143,10 +143,10 @@ export default function OnboardingGoalScreen() {
 
     const finalWantsWorkout = goal === 'gain_muscle' ? true : wantsWorkout;
 
+    // Weights are locked when editing: they change at the Monthly Trial (or via Change my goal)
     const planData = {
       goal_type: goal,
-      current_weight_kg: currentWeightKg,
-      target_weight_kg: targetWeightKg,
+      ...(isEditing ? {} : { current_weight_kg: currentWeightKg, target_weight_kg: targetWeightKg }),
       wants_workout: finalWantsWorkout,
       mandatory_step_goal_active: !finalWantsWorkout,
     };
@@ -176,7 +176,7 @@ export default function OnboardingGoalScreen() {
 
     // The first weight, or a newly typed one, is also today's weigh-in
     const weightChanged =
-      savedWeightKg.current === null || Math.abs(savedWeightKg.current - currentWeightKg) > 0.1;
+      !isEditing && (savedWeightKg.current === null || Math.abs(savedWeightKg.current - currentWeightKg) > 0.1);
     if (weightChanged) {
       try {
         await recordWeighIn(currentWeightKg);
@@ -218,6 +218,8 @@ export default function OnboardingGoalScreen() {
         onChangeText={setCurrentWeight}
         keyboardType="decimal-pad"
         suffix={unit}
+        editable={!isEditing}
+        containerStyle={isEditing ? { opacity: 0.6 } : undefined}
       />
 
       {goal === 'lose_weight' && (
@@ -229,7 +231,13 @@ export default function OnboardingGoalScreen() {
             onChangeText={setTargetWeight}
             keyboardType="decimal-pad"
             suffix={unit}
+            editable={!isEditing}
+            containerStyle={isEditing ? { opacity: 0.6 } : undefined}
           />
+
+          {isEditing && (
+            <Notice text="Your weight updates at each Monthly Trial. To change your target or goal date, use Change my goal in your profile." />
+          )}
 
           {healthyRange && (
             <Notice

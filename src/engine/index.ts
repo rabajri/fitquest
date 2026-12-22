@@ -19,5 +19,6 @@ export * from './exercises';
 export * from './workout';
 export * from './workout-plan';
 
-export * from './weigh-ins';
+export * from './day-math';
 export * from './habits';
+export * from './monthly-trial';

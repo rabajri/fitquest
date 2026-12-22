@@ -125,9 +125,16 @@ export default function OnboardingRealityCheckScreen() {
       />
 
       <SectionLabel>Goal date</SectionLabel>
+      {/* Editing keeps the saved date: goal changes wait for the Monthly Trial */}
       <Pressable
         onPress={() => setShowPicker(true)}
-        style={({ pressed }) => [styles.dateBox, showPicker && styles.dateBoxActive, pressed && styles.pressed]}
+        disabled={isEditing}
+        style={({ pressed }) => [
+          styles.dateBox,
+          showPicker && styles.dateBoxActive,
+          isEditing && styles.locked,
+          pressed && styles.pressed,
+        ]}
         accessibilityRole="button">
         <Text style={goalDate ? styles.dateText : styles.datePlaceholder}>
           {goalDate ? formatDate(goalDate) : 'Pick a date'}
@@ -148,7 +155,11 @@ export default function OnboardingRealityCheckScreen() {
         />
       )}
 
-      {earliestDate && (
+      {isEditing && (
+        <Notice text="Your plan is worked out again with your new answers. To change your goal date, use Change my goal in your profile." />
+      )}
+
+      {earliestDate && !isEditing && (
         <>
           <Notice text={`Earliest safe date for your goal: ${formatDate(earliestDate)}`} />
           {goalDate?.getTime() !== earliestDate.getTime() && (
@@ -178,6 +189,7 @@ export default function OnboardingRealityCheckScreen() {
 
 const styles = StyleSheet.create({
   pressed: { opacity: 0.75 },
+  locked: { opacity: 0.6 },
   dateBox: {
     minHeight: 54,
     flexDirection: 'row',

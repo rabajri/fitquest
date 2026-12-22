@@ -1,6 +1,17 @@
 import { foodStyles, GameButton } from '@/components/food/food-ui';
 import { GAME } from '@/constants/game-theme';
-import { BODY_ZONES, FOCUS, levelFromXp } from '@/engine';
+import { BODY_ZONES, FOCUS, levelFromXp, type RankId, rankLabel } from '@/engine';
+import {
+  ABOUT_YOU_COLUMNS,
+  ALLERGY_OPTIONS,
+  type AboutYou,
+  choiceLabel,
+  choiceLabels,
+  DIET_OPTIONS,
+  EXPERIENCE_OPTIONS,
+  INJURY_OPTIONS,
+  MOTIVATION_OPTIONS,
+} from '@/lib/about-you';
 import { dailyActivityLabel } from '@/lib/daily-activity';
 import { parseLocalDate } from '@/lib/plan-builder';
 import { supabase } from '@/lib/supabase';
@@ -20,7 +31,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-type Profile = {
+type Profile = AboutYou & {
   age: number | null;
   gender: 'male' | 'female' | null;
   height_cm: number | null;
@@ -30,6 +41,7 @@ type Profile = {
 
 type Plan = WorkoutSetup & {
   current_weight_kg: number;
+  current_rank: RankId | null;
   target_weight_kg: number | null;
   end_date: string | null;
   current_calorie_target: number | null;
@@ -42,11 +54,13 @@ type Plan = WorkoutSetup & {
   initial_tdee: number | null;
   activity_level: string | null;
   dumbbell_weights_kg: number[] | null;
+  pending_target_weight_kg: number | null;
+  pending_end_date: string | null;
 };
 
 type Account = { email: string; joined: string; xp: number };
 
-const PLAN_COLUMNS = `current_weight_kg, target_weight_kg, end_date, current_calorie_target, protein_grams, fat_grams, carb_grams, water_liters, step_goal, initial_bmr, initial_tdee, activity_level, dumbbell_weights_kg, ${WORKOUT_SETUP_COLUMNS}`;
+const PLAN_COLUMNS = `current_weight_kg, current_rank, target_weight_kg, end_date, current_calorie_target, protein_grams, fat_grams, carb_grams, water_liters, step_goal, initial_bmr, initial_tdee, activity_level, dumbbell_weights_kg, pending_target_weight_kg, pending_end_date, ${WORKOUT_SETUP_COLUMNS}`;
 
 const ACTIVITY_LABEL: Record<string, string> = {
   sedentary: 'Not active',
@@ -56,15 +70,9 @@ const ACTIVITY_LABEL: Record<string, string> = {
 };
 
 /** What's still to come in the profile (from the profile list). Shown so users know it's planned. */
-const COMING_SOON = [
-  'Experience level',
-  'Allergies and dietary preference',
-  'Motivation',
-  'Measurements, muscle mass and fat distribution',
-  'Injuries',
-  'Foods you like and dislike',
-  'Blood results',
-];
+const COMING_SOON = ['Foods you like and dislike', 'Measurements, muscle mass and fat distribution'];
+
+const NOT_SET = 'Not set · tap Edit';
 
 function formatDate(date: Date) {
   return date.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
@@ -87,8 +95,8 @@ export default function ProfileScreen() {
       setMessage('Not logged in.');
       return;
     }
-    const [profileRes, planRes, logsRes] = await Promise.all([
-      supabase.from('user_profiles').select('age, gender, height_cm, unit_system, daily_activity').eq('user_id', user.id).maybeSingle(),
+    const [profileRes, planRes, logsRes, trialsRes] = await Promise.all([
+      supabase.from('user_profiles').select(`age, gender, height_cm, unit_system, daily_activity, ${ABOUT_YOU_COLUMNS}`).eq('user_id', user.id).maybeSingle(),
       supabase
         .from('user_plans')
         .select(PLAN_COLUMNS)
@@ -97,6 +105,7 @@ export default function ProfileScreen() {
         .limit(1)
         .maybeSingle(),
       supabase.from('daily_logs').select('points_earned').eq('user_id', user.id),
+      supabase.from('monthly_trials').select('xp_earned').eq('user_id', user.id),
     ]);
     const error = profileRes.error ?? planRes.error ?? logsRes.error;
     if (error) {
@@ -108,7 +117,11 @@ export default function ProfileScreen() {
     setAccount({
       email: user.email ?? '',
       joined: formatDate(new Date(user.created_at)),
-      xp: Math.round((logsRes.data ?? []).reduce((sum, row) => sum + Number(row.points_earned), 0)),
+      // XP = every day's points plus Monthly Trial XP
+      xp: Math.round(
+        (logsRes.data ?? []).reduce((sum, row) => sum + Number(row.points_earned), 0) +
+          (trialsRes.data ?? []).reduce((sum, row) => sum + Number(row.xp_earned), 0)
+      ),
     });
     setMessage('');
   }, []);
@@ -181,7 +194,7 @@ export default function ProfileScreen() {
                   </Text>
                   {level && (
                     <Text style={foodStyles.muted}>
-                      Level {level.level} · {account.xp.toLocaleString()} XP
+                      {rankLabel(plan?.current_rank ?? 'recruit')} · Level {level.level} · {account.xp.toLocaleString()} XP
                     </Text>
                   )}
                   <Text style={foodStyles.muted}>Joined {account.joined}</Text>
@@ -232,8 +245,15 @@ export default function ProfileScreen() {
                 <Row label="Current weight" value={showWeight(plan.current_weight_kg)} />
                 {plan.target_weight_kg && <Row label="Target weight" value={showWeight(plan.target_weight_kg)} />}
                 {plan.end_date && <Row label="Goal date" value={formatDate(parseLocalDate(plan.end_date))} />}
+                {plan.pending_target_weight_kg && plan.pending_end_date && (
+                  <Row
+                    label="New goal (next trial)"
+                    value={`${showWeight(plan.pending_target_weight_kg)} by ${formatDate(parseLocalDate(plan.pending_end_date))}`}
+                  />
+                )}
 
-                <GameButton label="Weigh in and see progress" onPress={() => router.push('/weight')} />
+                <GameButton label="Change my goal" tone="quiet" onPress={() => router.push('/goal-change')} />
+                <GameButton label="Your weight and Monthly Trials" onPress={() => router.push('/weight')} />
               </Section>
             )}
 
@@ -263,13 +283,14 @@ export default function ProfileScreen() {
               </Section>
             )}
 
-            {plan && (
-              <Section title="More about you · coming soon">
-                {COMING_SOON.map((item) => (
-                  <Text key={item} style={foodStyles.muted}>
-                    • {item}
-                  </Text>
-                ))}
+            {profile && (
+              <Section title="More about you" onEdit={() => router.push('/about-you')}>
+                <Row label="Injuries" value={choiceLabels(INJURY_OPTIONS, profile.injuries) ?? NOT_SET} />
+                <Row label="Experience" value={choiceLabel(EXPERIENCE_OPTIONS, profile.experience_level) ?? NOT_SET} />
+                <Row label="Diet" value={choiceLabel(DIET_OPTIONS, profile.diet) ?? NOT_SET} />
+                <Row label="Allergies" value={choiceLabels(ALLERGY_OPTIONS, profile.allergies) ?? NOT_SET} />
+                <Row label="Motivation" value={choiceLabel(MOTIVATION_OPTIONS, profile.motivation) ?? NOT_SET} />
+                <Text style={styles.note}>Coming soon: {COMING_SOON.join(', ').toLowerCase()}.</Text>
               </Section>
             )}
 

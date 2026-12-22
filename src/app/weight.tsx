@@ -1,12 +1,21 @@
 import { foodStyles, GameButton, GameField } from '@/components/food/food-ui';
 import { WeightChart } from '@/components/game/weight-chart';
 import { GAME } from '@/constants/game-theme';
-import { type TrackStatus, trackStatus, WEIGHT_LIMITS_KG, WEIGHT_LOSS, weighInDue } from '@/engine';
+import { type NextTrial, rankLabel, WEIGHT_LIMITS_KG } from '@/engine';
 import { todayLocalDate } from '@/lib/dates';
+import {
+  fetchTrialPlan,
+  fetchTrials,
+  resetTrials,
+  type TrialPlan,
+  type TrialRecord,
+  upcomingTrial,
+} from '@/lib/monthly-trial';
 import { parseDecimal } from '@/lib/numbers';
+import { parseLocalDate } from '@/lib/plan-builder';
 import { supabase } from '@/lib/supabase';
 import { kgToLb, lbToKg } from '@/lib/units';
-import { fetchWeighIns, saveWeighIn, type WeighIn } from '@/lib/weigh-ins';
+import { fetchWeighIns, recordWeighIn, type WeighIn } from '@/lib/weigh-ins';
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
 import {
@@ -33,18 +42,23 @@ function round1(n: number) {
   return Math.round(n * 10) / 10;
 }
 
-const editParams = { edit: '1' };
+function formatDate(date: string) {
+  return parseLocalDate(date).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
+}
 
-/** Kept simple: one weight box, one "am I on track?" line, and the chart. */
+/**
+ * Your weight: the next Monthly Trial, the chart and past trial results.
+ * Extra weigh-ins are optional: they add a dot to the chart; only the Monthly Trial changes the plan.
+ */
 export default function WeightScreen() {
   const [plan, setPlan] = useState<Plan | null>(null);
+  const [trialPlan, setTrialPlan] = useState<TrialPlan | null>(null);
+  const [trials, setTrials] = useState<TrialRecord[]>([]);
   const [imperial, setImperial] = useState(false);
   const [weighIns, setWeighIns] = useState<WeighIn[] | undefined>(undefined);
   const [weightInput, setWeightInput] = useState('');
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState('');
-  // Set when a new weight needs a new goal date or target
-  const [fixGoal, setFixGoal] = useState<'date' | 'target' | null>(null);
 
   const load = useCallback(async () => {
     const { data: { user } } = await supabase.auth.getUser();
@@ -53,7 +67,7 @@ export default function WeightScreen() {
       return;
     }
     try {
-      const [planRes, profileRes, list] = await Promise.all([
+      const [planRes, profileRes, list, loadedTrialPlan] = await Promise.all([
         supabase
           .from('user_plans')
           .select('current_weight_kg, target_weight_kg, start_weight_kg, start_date, end_date')
@@ -63,6 +77,7 @@ export default function WeightScreen() {
           .maybeSingle(),
         supabase.from('user_profiles').select('unit_system').eq('user_id', user.id).maybeSingle(),
         fetchWeighIns(),
+        fetchTrialPlan(),
       ]);
       const error = planRes.error ?? profileRes.error;
       if (error) throw new Error(error.message);
@@ -76,6 +91,8 @@ export default function WeightScreen() {
       );
       setImperial(profileRes.data?.unit_system === 'imperial');
       setWeighIns(list);
+      setTrialPlan(loadedTrialPlan);
+      setTrials(loadedTrialPlan ? await fetchTrials(loadedTrialPlan.id) : []);
     } catch (e) {
       setMessage(`Could not load your weight: ${(e as Error).message}`);
     }
@@ -98,21 +115,25 @@ export default function WeightScreen() {
       return;
     }
     setSaving(true);
-    setFixGoal(null);
-    setMessage('Saving and updating your plan...');
     try {
-      const result = await saveWeighIn(kg);
+      await recordWeighIn(kg);
       setWeightInput('');
-      if (result.ok) {
-        setMessage('Weigh-in saved. Your daily targets are updated.');
-      } else {
-        setMessage(`Weigh-in saved. ${result.message}`);
-        setFixGoal(result.goalReached ? 'target' : 'date');
-      }
+      setMessage('Saved to your chart. Your plan updates at the Monthly Trial.');
     } catch (e) {
       setMessage(`Could not save: ${(e as Error).message}`);
     }
     setSaving(false);
+    load();
+  }
+
+  async function handleResetTrials() {
+    if (!trialPlan) return;
+    try {
+      await resetTrials(trialPlan.id);
+      setMessage('Test: trials cleared, rank back to Recruit.');
+    } catch (e) {
+      setMessage(`Could not reset: ${(e as Error).message}`);
+    }
     load();
   }
 
@@ -122,20 +143,7 @@ export default function WeightScreen() {
   // Older plans may have no saved start: use the first weigh-in instead
   const startKg = plan?.start_weight_kg ?? first?.weight_kg ?? plan?.current_weight_kg ?? null;
   const startDate = plan?.start_date ?? first?.weighed_on ?? today;
-  const due = weighIns ? weighInDue(latest?.weighed_on ?? null, today) : null;
-  const weighedToday = latest?.weighed_on === today;
-
-  const track: TrackStatus | null =
-    plan?.target_weight_kg && plan.end_date && startKg !== null
-      ? trackStatus({
-          startKg,
-          targetKg: plan.target_weight_kg,
-          startDate,
-          endDate: plan.end_date,
-          latest: latest ? { date: latest.weighed_on, kg: latest.weight_kg } : null,
-          today,
-        })
-      : null;
+  const next: NextTrial | null = trialPlan ? upcomingTrial(trialPlan, trials) : null;
 
   return (
     <View style={foodStyles.screen}>
@@ -156,41 +164,25 @@ export default function WeightScreen() {
           <ScrollView contentContainerStyle={foodStyles.content} keyboardShouldPersistTaps="handled">
             {weighIns === undefined && !message && <ActivityIndicator color={GAME.colors.primary} />}
 
-            <View style={foodStyles.card}>
-              <Text style={styles.cardTitle}>
-                {weighedToday ? 'Weighed in today ✓' : due?.due ? 'Weigh-in day' : 'Weigh-in'}
-              </Text>
-              <Text style={foodStyles.muted}>
-                Once a week, in the morning before you eat.
-              </Text>
-              <GameField
-                placeholder={imperial ? 'e.g. 172' : 'e.g. 78.5'}
-                value={weightInput}
-                onChangeText={setWeightInput}
-                keyboardType="decimal-pad"
-                suffix={unit}
-              />
-              {!!message && <Text style={styles.message}>{message}</Text>}
-              <GameButton
-                label={saving ? 'Saving…' : 'Save weigh-in'}
-                onPress={handleSave}
-                disabled={saving || !weightInput}
-              />
-              {fixGoal === 'date' && (
-                <GameButton
-                  label="Pick a new goal date"
-                  tone="quiet"
-                  onPress={() => router.push({ pathname: '/onboarding-reality-check', params: editParams })}
-                />
-              )}
-              {fixGoal === 'target' && (
-                <GameButton
-                  label="Set a new target"
-                  tone="quiet"
-                  onPress={() => router.push({ pathname: '/onboarding-goal', params: editParams })}
-                />
-              )}
-            </View>
+            {trialPlan && (
+              <View style={[foodStyles.card, next?.due && styles.trialDue]}>
+                <Text style={styles.cardTitle}>
+                  {next
+                    ? next.due
+                      ? 'Monthly Trial day ⚔️'
+                      : `Next Monthly Trial: ${formatDate(next.date)}`
+                    : 'Every trial is done 🏆'}
+                </Text>
+                <Text style={foodStyles.muted}>
+                  {next
+                    ? next.due
+                      ? `Month ${next.number} of ${next.total}. Weigh in to score your month and update your plan.`
+                      : `Month ${next.number} of ${next.total}, in ${next.daysUntil} day${next.daysUntil === 1 ? '' : 's'}. Your plan and rank update then.`
+                    : 'Set a new target in your profile to start a new journey.'}
+                </Text>
+                {next?.due && <GameButton label="Start my trial" onPress={() => router.push('/trial')} />}
+              </View>
+            )}
 
             {plan && startKg !== null && latest && latest.weight_kg !== startKg && (
               <Text style={styles.lost}>
@@ -199,8 +191,6 @@ export default function WeightScreen() {
                   : `${showWeight(latest.weight_kg - startKg)} up since you started`}
               </Text>
             )}
-
-            {track && <TrackCard track={track} showWeight={showWeight} />}
 
             {plan?.target_weight_kg && plan.end_date && startKg !== null && (
               <WeightChart
@@ -212,77 +202,61 @@ export default function WeightScreen() {
                 formatWeight={showWeight}
               />
             )}
+
+            {trials.length > 0 && (
+              <View style={foodStyles.card}>
+                <Text style={styles.cardTitle}>Trial results</Text>
+                {trials.map((t) => (
+                  <View key={t.trial_number} style={styles.row}>
+                    <Text style={styles.rowLabel}>Month {t.trial_number}</Text>
+                    <Text style={styles.rowValue}>
+                      {t.band === 'regression' ? 'Tough month' : `${Math.round(t.attainment)}%`}
+                      {t.rank_after !== t.rank_before ? ` · ⭐ ${rankLabel(t.rank_after)}` : ''}
+                      {t.xp_earned > 0 ? ` · +${t.xp_earned} XP` : ''}
+                    </Text>
+                  </View>
+                ))}
+              </View>
+            )}
+
+            <View style={foodStyles.card}>
+              <Text style={styles.cardTitle}>Extra weigh-in (optional)</Text>
+              <Text style={foodStyles.muted}>
+                Like to check between trials? It adds a dot to your chart. It doesn&apos;t change your plan or rank.
+              </Text>
+              <GameField
+                placeholder={imperial ? 'e.g. 172' : 'e.g. 78.5'}
+                value={weightInput}
+                onChangeText={setWeightInput}
+                keyboardType="decimal-pad"
+                suffix={unit}
+              />
+              {!!message && <Text style={styles.message}>{message}</Text>}
+              <GameButton
+                label={saving ? 'Saving…' : 'Save'}
+                tone="quiet"
+                onPress={handleSave}
+                disabled={saving || !weightInput}
+              />
+            </View>
+
+            {/* Testing only: never shown in the store version */}
+            {__DEV__ && trialPlan && (
+              <View style={styles.devBox}>
+                <Text style={styles.devTitle}>TEST TOOLS (only in development)</Text>
+                {next && (
+                  <GameButton
+                    label="Run the next trial now"
+                    tone="quiet"
+                    onPress={() => router.push({ pathname: '/trial', params: { force: '1' } })}
+                  />
+                )}
+                {trials.length > 0 && <GameButton label="Clear trials and rank" tone="danger" onPress={handleResetTrials} />}
+              </View>
+            )}
           </ScrollView>
         </KeyboardAvoidingView>
       </SafeAreaView>
-    </View>
-  );
-}
-
-/** The "am I on track?" answer in plain words, with a way to fix it when needed. */
-function TrackCard({ track, showWeight }: { track: TrackStatus; showWeight: (kg: number) => string }) {
-  const newDate = () => router.push({ pathname: '/onboarding-reality-check', params: editParams });
-  const newTarget = () => router.push({ pathname: '/onboarding-goal', params: editParams });
-
-  let title = '';
-  let text = '';
-  let action: { label: string; onPress: () => void } | null = null;
-  let tone: 'good' | 'warn' | 'neutral' = 'neutral';
-
-  switch (track.status) {
-    case 'goal_reached':
-      title = 'You reached your goal! 🎉';
-      text = 'Set a new target to keep going.';
-      action = { label: 'Set a new target', onPress: newTarget };
-      tone = 'good';
-      break;
-    case 'too_early':
-      title = 'Am I on track?';
-      text =
-        track.daysToGo > 0
-          ? `We'll tell you in ${track.daysToGo} day${track.daysToGo === 1 ? '' : 's'}.`
-          : 'Weigh in to find out.';
-      break;
-    case 'on_track':
-      title = 'On track 👍';
-      text = `About ${showWeight(track.kgPerWeek)} a week, right on plan.`;
-      tone = 'good';
-      break;
-    case 'ahead':
-      title = 'Ahead of plan 🚀';
-      text = `About ${showWeight(track.kgPerWeek)} a week. Keep eating your full calorie target.`;
-      tone = 'good';
-      break;
-    case 'behind':
-      title = 'A little behind';
-      text = `Your calories were adjusted to catch up. Too hard? Move your goal date.`;
-      action = { label: 'Move my goal date', onPress: newDate };
-      tone = 'warn';
-      break;
-    case 'too_fast':
-      title = 'Losing too fast';
-      text = `${showWeight(track.kgPerWeek)} a week is over the safe ${WEIGHT_LOSS.maxPercentPerWeek * 100}%. Eat your full calorie target.`;
-      action = { label: 'Move my goal date', onPress: newDate };
-      tone = 'warn';
-      break;
-    case 'not_losing':
-      title = 'No weight lost yet';
-      text = 'Make sure you log everything you eat, snacks too.';
-      action = { label: 'Move my goal date', onPress: newDate };
-      tone = 'warn';
-      break;
-  }
-
-  return (
-    <View
-      style={[
-        foodStyles.card,
-        tone === 'good' && styles.trackGood,
-        tone === 'warn' && styles.trackWarn,
-      ]}>
-      <Text style={styles.cardTitle}>{title}</Text>
-      <Text style={foodStyles.muted}>{text}</Text>
-      {action && <GameButton label={action.label} tone="quiet" onPress={action.onPress} />}
     </View>
   );
 }
@@ -292,6 +266,17 @@ const styles = StyleSheet.create({
   lost: { color: GAME.colors.primary, fontSize: 15, fontWeight: '700', textAlign: 'center' },
   cardTitle: { color: GAME.colors.text, fontSize: 17, fontWeight: '700' },
   message: { color: GAME.colors.text, fontSize: 14, lineHeight: 20 },
-  trackGood: { borderColor: GAME.colors.primary },
-  trackWarn: { borderColor: GAME.colors.reward },
+  trialDue: { borderColor: GAME.colors.reward },
+  row: { flexDirection: 'row', justifyContent: 'space-between', gap: 16 },
+  rowLabel: { color: GAME.colors.textMuted, fontSize: 14 },
+  rowValue: { flex: 1, color: GAME.colors.text, fontSize: 14, fontWeight: '600', textAlign: 'right' },
+  devBox: {
+    gap: 8,
+    padding: 12,
+    borderRadius: GAME.radius.card,
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    borderColor: GAME.colors.border,
+  },
+  devTitle: { color: GAME.colors.textMuted, fontSize: 11, fontWeight: '700', letterSpacing: 1 },
 });
